@@ -17,12 +17,12 @@ This project aims to be a platform to serve humanitarian workers and those in cr
 - There will be limited functionality in the platform for data visualization and creating visuals with the agent
 - The main agent will be limited in its scope in helping create data solutions or visualizations, as the platform will be primarily for providing a space to upload data, track changes, and see simple & quick insights.
 
-# Design 
+# Design
 
-## Diagram 
+## Diagram
 
 Visual Diagram will be added later (focus on tradeoffs)
-## APIs: 
+## APIs:
 - Service to upload images and data to the platform
 - Server will pull needed and previously uploaded information from the database
 - Pulling data from other sources such as Google or Salesforce (must implement this integration)
@@ -36,4 +36,4 @@ Visual Diagram will be added later (focus on tradeoffs)
 
 # Alternatives Considered
 - (Highlight tradeoffs / reasons for selections)
-- 
+-
