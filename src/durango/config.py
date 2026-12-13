@@ -21,7 +21,8 @@ class Settings(BaseSettings):
     user: str
     password: SecretStr
 
-    # what does this do?
+    # allows us to access a class method like a regular attribute
+    # dynamically builds the url from other attributes
     @property
     def database_url(self) -> str:
         return (
