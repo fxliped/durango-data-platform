@@ -22,5 +22,6 @@ class Base(DeclarativeBase):
 
 # Dependency to yield a DB session per request
 def get_db():
+    # acts as a context manager, and dependency manager
     with SessionLocal() as db:
         yield db
