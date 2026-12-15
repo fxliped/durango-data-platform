@@ -55,4 +55,4 @@ class UploadResponse(UploadBase):
     id: int
     user_id: int
     date_uploaded: datetime
-    user: UserResponse
+    user: UserResponse  # when loading a response, can also load the user. get full user data in the JSON
