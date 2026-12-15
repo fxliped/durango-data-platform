@@ -24,7 +24,7 @@ class User(Base):
     )
 
     uploads: Mapped[list[Upload]] = relationship(back_populates="user")
-    workspaces: Mapped[list[Workspace]] = relationship(back_population="user")
+    workspaces: Mapped[list[Workspace]] = relationship(back_populates="user")
 
     # for when theres images on file, we return
     @property
@@ -40,6 +40,7 @@ class Upload(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     # content holds the upload contents, could change later, can be csv/tsv etc., but just convert to .txt for now
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
     data_columns: Mapped[str] = mapped_column(Text, nullable=False)
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id"), nullable=False, index=True
@@ -69,6 +70,6 @@ class Workspace(Base):
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
-    user: Mapped[User] = relationship(back_populate="workspaces")
+    user: Mapped[User] = relationship(back_populates="workspaces")
 
     # will need '@property' for each type of visual/table in the workspace
