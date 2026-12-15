@@ -1,21 +1,19 @@
 from typing import Annotated  # type safe dependencies
 
-from fastapi import Depends, FastAPI, HTTPException, status  # , Request
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.staticfiles import StaticFiles
 
 # from fastapi.exceptions import RequestValidationError
 # from fastapi.responses import JSONResponse
-# from fastapi.templating import Jinja2Templates
+from fastapi.templating import Jinja2Templates
+
 # from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from durango.db import models
 from durango.db.database import Base, engine, get_db
-from durango.db.schemas import (
-    UserCreate,
-    UserResponse,
-)  # , UploadCreate, UploadResponse
+from durango.db.schemas import UploadCreate, UploadResponse, UserCreate, UserResponse
 
 Base.metadata.create_all(bind=engine)  # idempotent
 
@@ -26,12 +24,69 @@ app.mount(
     "/uploads", StaticFiles(directory="uploads"), name="uploads"
 )  # create /uploads url prefix, and serves files from this uploads directory
 
+# creating an engine instance that knows where HTML blueprints live
+# bridges gap between Python backend data and frontend HTML
+templates = Jinja2Templates(directory="templates")
 
-def main():
-    print("Hello from durango-data-platform!")
+
+# For our "home"
+@app.get("/", include_in_schema=False, name="home")
+@app.get("/posts", include_in_schema=False, name="posts")
+def home(request: Request, db: Annotated[Session, Depends(get_db)]):
+    # querying the database for all uploads
+    result = db.execute(select(models.Upload))
+    uploads = result.scalars().all()
+    return templates.TemplateResponse(
+        request,
+        "home.html",
+        {"uploads": uploads, "title": "Home"},
+    )
 
 
-# creating a user
+# HTML route for a single upload
+@app.get("/uploads/{upload_id}", include_in_schema=False)
+def upload_data(
+    request: Request, upload_id: int, db: Annotated[Session, Depends(get_db)]
+):
+    # querying the database for the single upload we want
+    result = db.execute(select(models.Upload).where(models.Upload.id == upload_id))
+    upload = result.scalars().first()
+    if upload:
+        description = upload.description[:50]
+        return templates.TemplateResponse(
+            request,
+            "upload.html",
+            {"upload": upload, "title": description},
+        )
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found"
+    )
+
+
+@app.get("/users/{user_id}/uploads", include_in_schema=False, name="user_uploads")
+def user_uploads_page(
+    request: Request, user_id: int, db: Annotated[Session, Depends(get_db)]
+):
+    result = db.execute(select(models.User).where(models.User.id == user_id))
+    user = result.scalars().first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
+        )
+    result = db.execute(select(models.Upload).where(models.Upload.user_id == user_id))
+    uploads = result.scalars().all()
+    return templates.TemplateResponse(
+        request,
+        "user_posts.html",
+        {"uploads": uploads, "user": user, "title": f"{user.username}'s Uploads"},
+    )
+
+
+# ABOVE: our HTML routes
+# BELOW: our API routes
+
+
+# Creating a user
 @app.post(
     "/api/users",
     response_model=UserResponse,
@@ -77,6 +132,7 @@ def create_user(user: UserCreate, db: Annotated[Session, Depends(get_db)]):
     return new_user  # pydantic converts this to the UserResponse
 
 
+# Getting a user
 @app.get("/api/users/{user_id}", response_model=UserResponse)
 def get_user(user_id: int, db: Annotated[Session, Depends(get_db)]):
     # execute db query to find the user with the user_id
@@ -90,22 +146,68 @@ def get_user(user_id: int, db: Annotated[Session, Depends(get_db)]):
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
 
-# @app.get("/api/uploads", response_model=list[UploadResponse])
-# def get_uploads():
-#     return uploads
+# Getting a user's uploads
+@app.get("/api/users/{user_id}/uploads", response_model=list[UploadResponse])
+def get_user_uploads(user_id: int, db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(models.User).where(models.User.id == user_id))
+    user = result.scalars().first()
 
-# # creating an upload
-# @app.post(
-#     "/api/uploads",
-#     response_model=UploadResponse,
-#     status_code=status.HTTP_201_CREATED,
-# )
-# def create_upload(upload: UploadCreate):
-#     new_id = max(p["id"] for p in uploads) + 1 if uploads else 1
-#     new_upload = {
-
-#     }
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
+        )
+    result = db.execute(select(models.Upload).where(models.Upload.user_id == user_id))
+    uploads = result.scalars().all()
+    return uploads
 
 
-if __name__ == "__main__":
-    main()
+@app.get("api/uploads", response_model=list[UploadResponse])
+def get_posts(db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(models.Upload))
+    uploads = result.scalars().all()
+    return uploads
+
+
+# Creating an upload
+@app.post(
+    "/api/uploads",
+    response_model=UploadResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_upload(upload: UploadCreate, db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(models.User).where(models.User.id == upload.user_id))
+    user = result.scalars().first()
+
+    if not user:
+        # stop execution and return HTTP error response to the client
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,  # hardcoded constant
+            detail="User not found",
+        )
+
+    new_upload = models.Upload(
+        type=upload.type, content=upload.content, user_id=upload.user_id
+    )
+    db.add(new_upload)  # adds new user to the passed in db
+    db.commit()
+    db.refresh(new_upload)  # reloads the object from the database
+
+    return new_upload
+
+
+# Getting an upload from the API
+@app.get("/api/uploads/{upload_id}", response_model=UploadResponse)
+def get_upload(upload_id: int, db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(models.Upload).where(models.Upload.id == upload_id))
+    upload = result.scalars().first()
+
+    if upload:
+        return upload
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found"
+    )
+
+
+# @app.exception_handler(StarletteHTTPException)
+# def general_http
