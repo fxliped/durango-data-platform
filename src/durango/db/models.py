@@ -30,7 +30,7 @@ class User(Base):
     @property
     def image_path(self) -> str:
         if self.image_file:
-            return f"data/images/{self.image_file}"
+            return f"uploads/images/{self.image_file}"
         return "static/images/default.jpg"
 
 
@@ -40,10 +40,15 @@ class Upload(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     # content holds the upload contents, could change later, can be csv/tsv etc., but just convert to .txt for now
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    data_columns: Mapped[str] = mapped_column(Text, nullable=False)
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id"), nullable=False, index=True
     )
     date_uploaded: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+    )
+    last_updated: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
     )
