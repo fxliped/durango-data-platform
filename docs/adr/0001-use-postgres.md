@@ -1,1 +1,2 @@
-- Postgres was selected as the primary db due to easy usability, ACID compliance, and scaling
+- Postgres was selected as the primary db due to usability, ACID compliance, and scaling
+- Postgres will be the primary database for metadata, but for data uploads, object storage such as S3 will be used
