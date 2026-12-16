@@ -1,4 +1,4 @@
-# Durango – The platform for making best use of your data
+# Durango 🦂 – The platform for making the best of your data
 
 <p align="center">
   <img src="docs/assets/banner-dark.png" alt="Durango — turn data into decisions">
