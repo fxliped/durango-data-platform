@@ -1,12 +1,11 @@
 from typing import Annotated  # type safe dependencies
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.staticfiles import StaticFiles
+from fastapi import Depends, FastAPI, HTTPException, status  # , Request
 
+# from fastapi.staticfiles import StaticFiles
 # from fastapi.exceptions import RequestValidationError
 # from fastapi.responses import JSONResponse
-from fastapi.templating import Jinja2Templates
-
+# from fastapi.templating import Jinja2Templates
 # from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -19,67 +18,67 @@ Base.metadata.create_all(bind=engine)  # idempotent
 
 app = FastAPI()
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
-app.mount(
-    "/uploads", StaticFiles(directory="uploads"), name="uploads"
-)  # create /uploads url prefix, and serves files from this uploads directory
+# app.mount("/static", StaticFiles(directory="static"), name="static")
+# app.mount(
+#     "/uploads", StaticFiles(directory="uploads"), name="uploads"
+# )  # create /uploads url prefix, and serves files from this uploads directory
 
 # creating an engine instance that knows where HTML blueprints live
 # bridges gap between Python backend data and frontend HTML
-templates = Jinja2Templates(directory="templates")
+# templates = Jinja2Templates(directory="templates")
 
 
 # For our "home"
-@app.get("/", include_in_schema=False, name="home")
-@app.get("/posts", include_in_schema=False, name="posts")
-def home(request: Request, db: Annotated[Session, Depends(get_db)]):
-    # querying the database for all uploads
-    result = db.execute(select(models.Upload))
-    uploads = result.scalars().all()
-    return templates.TemplateResponse(
-        request,
-        "home.html",
-        {"uploads": uploads, "title": "Home"},
-    )
+# @app.get("/", include_in_schema=False, name="home")
+# @app.get("/posts", include_in_schema=False, name="posts")
+# def home(request: Request, db: Annotated[Session, Depends(get_db)]):
+#     # querying the database for all uploads
+#     result = db.execute(select(models.Upload))
+#     uploads = result.scalars().all()
+#     return templates.TemplateResponse(
+#         request,
+#         "home.html",
+#         {"uploads": uploads, "title": "Home"},
+#     )
 
 
-# HTML route for a single upload
-@app.get("/uploads/{upload_id}", include_in_schema=False)
-def upload_data(
-    request: Request, upload_id: int, db: Annotated[Session, Depends(get_db)]
-):
-    # querying the database for the single upload we want
-    result = db.execute(select(models.Upload).where(models.Upload.id == upload_id))
-    upload = result.scalars().first()
-    if upload:
-        description = upload.description[:50]
-        return templates.TemplateResponse(
-            request,
-            "upload.html",
-            {"upload": upload, "title": description},
-        )
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found"
-    )
+# # HTML route for a single upload
+# @app.get("/uploads/{upload_id}", include_in_schema=False)
+# def upload_data(
+#     request: Request, upload_id: int, db: Annotated[Session, Depends(get_db)]
+# ):
+#     # querying the database for the single upload we want
+#     result = db.execute(select(models.Upload).where(models.Upload.id == upload_id))
+#     upload = result.scalars().first()
+#     if upload:
+#         description = upload.description[:50]
+#         return templates.TemplateResponse(
+#             request,
+#             "upload.html",
+#             {"upload": upload, "title": description},
+#         )
+#     raise HTTPException(
+#         status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found"
+#     )
 
 
-@app.get("/users/{user_id}/uploads", include_in_schema=False, name="user_uploads")
-def user_uploads_page(
-    request: Request, user_id: int, db: Annotated[Session, Depends(get_db)]
-):
-    result = db.execute(select(models.User).where(models.User.id == user_id))
-    user = result.scalars().first()
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
-        )
-    result = db.execute(select(models.Upload).where(models.Upload.user_id == user_id))
-    uploads = result.scalars().all()
-    return templates.TemplateResponse(
-        request,
-        "user_posts.html",
-        {"uploads": uploads, "user": user, "title": f"{user.username}'s Uploads"},
-    )
+# @app.get("/users/{user_id}/uploads", include_in_schema=False, name="user_uploads")
+# def user_uploads_page(
+#     request: Request, user_id: int, db: Annotated[Session, Depends(get_db)]
+# ):
+#     result = db.execute(select(models.User).where(models.User.id == user_id))
+#     user = result.scalars().first()
+#     if not user:
+#         raise HTTPException(
+#             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
+#         )
+#     result = db.execute(select(models.Upload).where(models.Upload.user_id == user_id))
+#     uploads = result.scalars().all()
+#     return templates.TemplateResponse(
+#         request,
+#         "user_posts.html",
+#         {"uploads": uploads, "user": user, "title": f"{user.username}'s Uploads"},
+#     )
 
 
 # ABOVE: our HTML routes
