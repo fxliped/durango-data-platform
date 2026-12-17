@@ -7,8 +7,14 @@ from durango.config import settings
 
 SQLALCHEMY_DATABASE_URL = settings.database_url
 
+# one engine for when the app starts, and keeps a connection pool
+# engine is the starting point for any SQLAlchemy application
 engine = create_engine(
-    SQLALCHEMY_DATABASE_URL  # , connect_args={"check_same_thread": False}
+    SQLALCHEMY_DATABASE_URL  # ,
+    # pool_size=5, # connections kept open
+    # max_overflow=10, #extra sessions allowed under load
+    # pool_pre_ping=True, # checks a connection is alive before using it
+    # , connect_args={"check_same_thread": False}
 )
 
 # this creates database sessions

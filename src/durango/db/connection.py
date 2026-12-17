@@ -1,6 +1,8 @@
 import psycopg
+from sqlalchemy import text
 
 from durango.config import settings
+from durango.db.database import engine
 
 # is this in the right file?
 # @lru_cache
@@ -40,3 +42,7 @@ if __name__ == "__main__":
     # connection = PostgresConnector()
     # connection.test_connection()
     test_connection()
+
+    # using engine to connect, and show the database exists and we can reach it
+    with engine.connect() as conn:
+        print(conn.execute(text("SELECT current_database()")).scalar())
