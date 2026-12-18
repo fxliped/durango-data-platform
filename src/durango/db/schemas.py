@@ -1,4 +1,4 @@
-# Core entities: this class defines what we return and accept from the API
+# Core entities: this class defines what the API accepts and returns
 # Simply - what objects or entities are persisted or exchanged within the system
 from datetime import datetime
 
