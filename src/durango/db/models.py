@@ -1,21 +1,47 @@
 # defines structure of my database tables
 from __future__ import annotations
 
+import enum
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from durango.db.database import Base
 
 
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),  # generates values in Python via the ORM
+        server_default=func.now(),  # defines database-level DEFAULT constraint in SQL
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+        # onpudate=func.now()
+    )
+
+
 # setup proper relationships now, accounts/uploads associated with users
-class User(Base):
+class User(TimestampMixin, Base):  # TimestampMixin
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    username: Mapped[str] = mapped_column(String, unique=True, nullable=False)
-    email: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    username: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
 
     subscription: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     # if theres an image file uploaded, stores just the file name
@@ -27,7 +53,7 @@ class User(Base):
     uploads: Mapped[list[FileMetadata]] = relationship(
         back_populates="user"
     )  # one row for each data upload, information stored as FileMetadata
-    workspaces: Mapped[list[Workspace]] = relationship(back_populates="user")
+    workspaces: Mapped[list[WorkspaceMember]] = relationship(back_populates="user")
 
     # for when theres images on file, we return
     @property
@@ -37,71 +63,104 @@ class User(Base):
         return "static/images/default.jpg"
 
 
-class Workspace(Base):
+class Workspace(TimestampMixin, Base):
     # each workspace will hold data visuals, associated tables, stories, AI chats, etc.
     __tablename__ = "workspaces"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
-    user_id: Mapped[int] = mapped_column(
+    name: Mapped[str] = mapped_column(String(100))
+    content: Mapped[str] = mapped_column(Text)
+    owner_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id"), nullable=False, index=True
     )
-    date_created: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+
+    # delete-orphan extends delete so that if a child is removed from the parent's collection, child is marked for deletion from the db
+    members: Mapped[list[WorkspaceMember]] = relationship(
+        back_populates="workspace", cascade="all, delete-orphan"
     )
 
-    user: Mapped[User] = relationship(back_populates="workspaces")
-    uploads: Mapped[list[FileMetadata]] = relationship(back_populates="workspaces")
+    uploads: Mapped[list[FileMetadata]] = relationship(back_populates="workspace")
 
     # will need '@property' for each type of visual/table in the workspace
 
 
+class WorkspaceRole(enum.StrEnum):
+    OWNER = "owner"
+    EDITOR = "editor"
+    VIEWER = "viewer"
+
+
 class WorkspaceMember(Base):
+    """Which users belong to which workspaces and what is their role"""
+
     __tablename__ = "workspace_members"
 
+    workspace_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
     user_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("users.id"), nullable=False, index=True
+        Integer, ForeignKey("users.id"), nullable=False, primary_key=True, index=True
     )
-    username: Mapped[str] = mapped_column(
-        String, ForeignKey("username.id"), nullable=False, index=True
-    )
+    role: Mapped[WorkspaceRole] = mapped_column(
+        Enum(WorkspaceRole, native_enum=False, length=20), default=WorkspaceRole.VIEWER
+    )  # native_enum=False stores the enum as a plain VARCHAR
+
+    workspace: Mapped[Workspace] = relationship(back_populates="members")
+    user: Mapped[User] = relationship(
+        back_populates="workspaces"
+    )  # workspaces because each is a user's workspace
 
 
-class FileMetadata(Base):  # metadata of the upload
+class DataStatus(enum.StrEnum):
+    UPLOADED = "uploaded"
+    PROCESSING = "processing"
+    READY = "ready"
+    FAILED = "failed"
+
+
+class FileMetadata(TimestampMixin, Base):  # metadata of the upload
+    """Metadata for one uploaded file. The bytes live in storage at `storage_key`."""
+
     __tablename__ = "file_metadata"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    # link to the file/upload contents, which will be in S3, of where the raw bytes are stored
-    file_location: Mapped[str] = mapped_column(String, nullable=False)
-
-    # an upload will have a title, but maybe no description
-    # title will need a default given value if the user doesn't give it one
-    title: Mapped[str] = mapped_column(Text, nullable=False)
-    description: Mapped[str | None] = mapped_column(
-        String(200), nullable=True, default=None
-    )
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id"), nullable=False, index=True
     )
     # id of the workspace the data is in, could be multiple workspaces, or could be in none
     workspace_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey("workspaces.id"), index=True
+        Integer, ForeignKey("workspaces.id", ondelete="SET NULL"), index=True
     )
+    # title will need a default given value if the user doesn't give it one
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(
+        String(200), nullable=True, default=None
+    )
+    original_filename: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(100))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    # link to the file/upload contents, which will be in S3, of where the raw bytes are stored
+    storage_key: Mapped[str] = mapped_column(
+        String, nullable=False
+    )  # S3 location later
+    row_count: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[DataStatus] = mapped_column(
+        Enum(DataStatus, native_enum=False, length=20), default=DataStatus.UPLOADED
+    )
+    error_message: Mapped[str | None] = mapped_column(Text)
 
-    date_uploaded: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        default=lambda: datetime.now(UTC),
-    )
-    last_updated: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        default=lambda: datetime.now(UTC),
-    )
     # return the link where the image of the data is stored in S3
     data_image: Mapped[str | None] = mapped_column(
         String(200), nullable=True, default=None
     )
 
     user: Mapped[User] = relationship(back_populates="uploads")
+    workspace: Mapped[Workspace | None] = relationship(back_populates="uploads")
+    columns: Mapped[list[DatasetColumn]] = relationship(
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+        order_by="DatasetColumn.position",
+    )
 
     # this will be a path to S3
     @property
@@ -111,7 +170,17 @@ class FileMetadata(Base):  # metadata of the upload
         return "static/images/default.jpg"
 
 
-class ExtractedData(Base):  # data extracted from the upload
-    __tablename__ = "extracted_data"
+class DatasetColumn(Base):  # data extracted from the upload
+    __tablename__ = "dataset_columns"
+    __table_args__ = (UniqueConstraint("dataset_id", "position"),)
 
-    data_columns: Mapped[str] = mapped_column(Text, nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dataset_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("file_metadata.id", ondelete="CASCADE"), index=True
+    )
+    position: Mapped[int]  # position is the column's order in the fule
+    name: Mapped[str] = mapped_column(String(200))
+    data_type: Mapped[str] = mapped_column(String(200))
+    null_count: Mapped[int | None] = mapped_column(BigInteger)
+
+    dataset: Mapped[FileMetadata] = relationship(back_populates="columns")
