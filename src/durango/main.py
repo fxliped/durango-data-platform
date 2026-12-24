@@ -1,8 +1,17 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated  # type safe dependencies
 
-from fastapi import Depends, FastAPI, HTTPException, status  # , Request
+from fastapi import (  # , Request
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+    status,
+)
 
 # from fastapi.staticfiles import StaticFiles
 # from fastapi.exceptions import RequestValidationError
@@ -21,6 +30,7 @@ from durango.db.schemas import (
     WorkspaceCreate,
     WorkspaceRead,
 )
+from durango.storage import FileTooLargeError, save_upload
 
 # Base.metadata.create_all(bind=engine)  # idempotent
 
@@ -216,7 +226,7 @@ def create_workspace(workspace: WorkspaceCreate, db: DbSession) -> models.Worksp
     return new_workspace
 
 
-@app.get("/api/workspace/{workspace_id}", response_model=WorkspaceRead)
+@app.get("/api/workspaces/{workspace_id}", response_model=WorkspaceRead)
 def get_workspace(workspace_id: int, db: DbSession) -> models.Workspace:
     result = db.execute(
         select(models.Workspace).where(models.Workspace.id == workspace_id)
@@ -237,47 +247,80 @@ def get_workspace(workspace_id: int, db: DbSession) -> models.Workspace:
 #     uploads = result.scalars().all()
 #     return uploads
 
+ALLOWED_EXTENSIONS = {".csv": "text/csv", ".tsv": "text/tab-seperated-values"}
+
 
 # Creating an upload
-# @app.post(
-#     "/api/uploads",
-#     response_model=DataUploadRead,
-#     status_code=status.HTTP_201_CREATED,
-# )
-# def create_upload(upload: DataUploadRead, db: DbSession):
-#     result = db.execute(select(models.User).where(models.User.id == upload.user_id))
-#     user = result.scalars().first()
-
-#     if not user:
-#         # stop execution and return HTTP error response to the client
-#         raise HTTPException(
-#             status_code=status.HTTP_404_NOT_FOUND,  # hardcoded constant
-#             detail="User not found",
-#         )
-
-#     new_upload = models.FileMetadata(
-#         type=upload.type, content=upload.content, user_id=upload.user_id
-#     )
-#     db.add(new_upload)  # adds new user to the passed in db
-#     db.commit()
-#     db.refresh(new_upload)  # reloads the object from the database
-
-#     return new_upload
-
-
-# Getting an upload from the API
-@app.get("/api/uploads/{upload_id}", response_model=DataUploadRead)
-def get_upload(upload_id: int, db: DbSession) -> models.FileMetadata:
-    result = db.execute(
-        select(models.FileMetadata).where(models.FileMetadata.id == upload_id)
-    )
-    upload = result.scalars().first()
-
-    if upload is None:
+@app.post(
+    "/api/uploads",
+    response_model=DataUploadRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_upload(
+    file: Annotated[UploadFile, File(description="A CSV or TSV file")],
+    # upload: DataUploadRead,
+    db: DbSession,
+    user_id: Annotated[
+        int, Form()
+    ],  # TEMP, will come from the logged in user once auth exists
+    title: Annotated[str | None, Form(max_length=200)] = None,
+    description: Annotated[str | None, Form(max_length=200)] = None,
+    workspace_id: Annotated[int | None, Form()] = None,
+):
+    if db.get(models.User, user_id) is None:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found"
+            status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
+    if workspace_id and db.get(models.Workspace, workspace_id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
+        )
+
+    filename = file.filename or "upload"
+    suffix = Path(filename).suffix.lower()
+    if suffix not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            "Only .csv and .tsv files are supported",
+        )
+
+    try:
+        storage_key, size = save_upload(file.file, user_id, suffix)
+    except FileTooLargeError:
+        raise HTTPException(
+            status.HTTP_413_CONTENT_TOO_LARGE, "File is larger than 250 MB"
+        ) from None
+
+    upload = models.FileMetadata(
+        user_id=user_id,
+        workspace_id=workspace_id,
+        title=title,
+        description=description,
+        original_filename=filename,
+        content_type=ALLOWED_EXTENSIONS[suffix],
+        size_bytes=size,
+        storage_key=storage_key,
+    )
+    db.add(upload)  # adds new user to the passed in db
+    db.commit()
+    db.refresh(upload)  # reloads the object from the database
+
     return upload
+
+
+# # Getting an upload from the API
+# @app.get("/api/uploads/{upload_id}", response_model=DataUploadRead)
+# def get_upload(upload_id: int, db: DbSession) -> models.FileMetadata:
+#     result = db.execute(
+#         select(models.FileMetadata).where(models.FileMetadata.id == upload_id)
+#     )
+#     upload = result.scalars().first()
+
+#     if upload is None:
+#         raise HTTPException(
+#             status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found"
+#         )
+#     return upload
 
 
 # getting per-column stats: nulls, min/max, distinct counts, etc.
