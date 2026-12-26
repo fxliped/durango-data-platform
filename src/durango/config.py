@@ -1,7 +1,7 @@
+from functools import lru_cache
 from pathlib import Path
 
-from fastapi import FastAPI
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # from functools import lru_cache
@@ -33,21 +33,29 @@ class Settings(BaseSettings):
         )
 
 
+class S3Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=ENV_PATH, env_prefix="S3_", extra="ignore"
+    )
+
+    endpoint_url: str | None = None  # MinIO: "http://localhost:9000"
+    bucket: str
+    access_key_id: SecretStr
+    secret_access_key: SecretStr
+    region: str = "us-east-1"
+
+    # what does this do, why is this here, and what are these decorators
+    @field_validator("endpoint_url")
+    @classmethod
+    def empty_means_aws(cls, v: str | None) -> str | None:
+        return v or None
+
+
 # always returns the value that was returned the first time
 # but here it always returns the same value (bc no args)
-# @lru_cache
-# def get_settings():
-#     return durango.config.Settings()
+@lru_cache
+def get_s3_settings() -> S3Settings:
+    return S3Settings()
+
 
 settings = Settings()
-app = FastAPI()
-
-# maybe move this out, as config.py should only hold settings
-# this would also expose database settings
-# @app.get("/info")
-# async def info():
-#     return {
-#         "host": settings.host,
-#         "port": settings.port,
-#         "db": settings.db
-#     }
