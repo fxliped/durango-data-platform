@@ -4,6 +4,8 @@ from fastapi import FastAPI
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# from functools import lru_cache
+
 ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 # 0 would be /durango, 1 would be /src, 2 would be the base
 # do this bc for model_config, putting in ".env" expects the .env
@@ -30,6 +32,12 @@ class Settings(BaseSettings):
             f"@{self.host}:{self.port}/{self.db}"
         )
 
+
+# always returns the value that was returned the first time
+# but here it always returns the same value (bc no args)
+# @lru_cache
+# def get_settings():
+#     return durango.config.Settings()
 
 settings = Settings()
 app = FastAPI()

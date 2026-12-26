@@ -251,6 +251,7 @@ ALLOWED_EXTENSIONS = {".csv": "text/csv", ".tsv": "text/tab-seperated-values"}
 
 
 # Creating an upload
+# Form() is used because the uploads arrive as multipart from data
 @app.post(
     "/api/uploads",
     response_model=DataUploadRead,

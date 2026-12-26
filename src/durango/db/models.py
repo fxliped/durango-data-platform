@@ -14,13 +14,16 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    func,
+    func,  # special object that generates SQL function calls rather than executing Python code
 )
+
+# Mapped and mapped_column declare a column together with its Python type
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from durango.db.database import Base
 
 
+# Mixin - small class we inherit from to add shared columns
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -31,7 +34,7 @@ class TimestampMixin:
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
         server_default=func.now(),
-        # onpudate=func.now()
+        onupdate=func.now(),
     )
 
 
@@ -78,6 +81,7 @@ class Workspace(TimestampMixin, Base):
     members: Mapped[list[WorkspaceMember]] = relationship(
         back_populates="workspace", cascade="all, delete-orphan"
     )
+    # cascade= here means the deletion is on the database side
 
     uploads: Mapped[list[FileMetadata]] = relationship(back_populates="workspace")
 
@@ -98,6 +102,7 @@ class WorkspaceMember(Base):
     workspace_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
     )
+    # ondelete="CASCADE" means that when the parent Foreign Key gets deleted, the child here gets deleted as well
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id"), nullable=False, primary_key=True, index=True
     )

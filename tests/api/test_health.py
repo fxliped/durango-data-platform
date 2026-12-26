@@ -5,5 +5,7 @@ from durango.main import app
 client = TestClient(app)
 
 
-def test_docs_available() -> None:
-    assert client.get("/docs").status_code == 200
+def test_health_db_reachable() -> None:
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok"}

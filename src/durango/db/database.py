@@ -34,6 +34,7 @@ class Base(DeclarativeBase):
 
 
 # Dependency to yield a DB session per request
+# a FastAPI dependency, for each request, it opens a session, give it the route, and closes it after
 def get_db():
     # acts as a context manager, and dependency manager
     with SessionLocal() as db:
