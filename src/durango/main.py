@@ -14,6 +14,7 @@ from fastapi import (
 # from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import select, text
 
+from durango.api import uploads
 from durango.api.deps import DbSession
 from durango.db import models
 from durango.db.database import engine
@@ -35,6 +36,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Durango API", lifespan=lifespan)
+app.include_router(uploads.router)
 
 
 # --- health ---

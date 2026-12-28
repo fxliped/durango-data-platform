@@ -117,7 +117,7 @@ def complete_upload(
         # what are we committing here?
         db.commit()
         raise HTTPException(
-            status.HTTP_422_UNPROCESSESABLE_CONTENT, detail=upload.error_message
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail=upload.error_message
         )
 
     upload.status = models.DataStatus.PROCESSING

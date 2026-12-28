@@ -1,22 +1,39 @@
 import uuid
 from collections.abc import Iterator
-from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from moto import mock_aws
 
+from durango.api import uploads
+from durango.config import get_s3_settings
 from durango.main import app
 from durango.upload import storage
 
 client = TestClient(app)
+BUCKET = "test-bucket"
+CSV = b"city,population\nDurango,616000\nTorreon,720000\n"
 
 
 # monkeypatch allows us to replace a function, method, or class property with a mock version
 @pytest.fixture(autouse=True)
-def tmp_upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
-    """Write uploaded files to a temp folder, not the real uploads/ dir."""
-    monkeypatch.setattr(storage, "UPLOAD_DIR", tmp_path)
-    yield tmp_path
+def fake_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """In memory S3 for every test"""
+    monkeypatch.setenv("S3_BUCKET", BUCKET)
+    monkeypatch.setenv("S3_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test")
+    monkeypatch.setenv(
+        "S3_ENDPOINT_URL", ""
+    )  # empty -> boto3 uses AWS, which moto fakes
+    get_s3_settings.cache_clear()
+    storage.get_s3_client.cache_clear()
+    monkeypatch.setattr(uploads, "process_upload", lambda upload_id: None)
+    with mock_aws():
+        storage.get_s3_client().create_bucket(Bucket=BUCKET)
+        yield
+    get_s3_settings.cache_clear()
+    storage.get_s3_client.cache_clear()
 
 
 @pytest.fixture
@@ -29,34 +46,81 @@ def user_id() -> int:
     return int(resp.json()["id"])
 
 
-def test_upload_csv(user_id: int, tmp_upload_dir: Path) -> None:
-    csv = b"city,population\nDurango,616000\nTorreon,720000\n"
+def init_upload(
+    user_id: int, filename: str = "cities.csv", size: int = len(CSV)
+) -> Any:
     resp = client.post(
         "/api/uploads",
-        data={"user_id": str(user_id)},
-        files={"file": ("cities.csv", csv, "text/csv")},
+        json={"user_id": user_id, "filename": filename, "size_bytes": size},
     )
     assert resp.status_code == 201, resp.text
-    body = resp.json()
-    assert body["title"] == "cities"
-    assert body["size_bytes"] == len(csv)
-    assert body["status"] == "uploaded"
-    assert len(list(tmp_upload_dir.rglob("*.csv"))) == 1
+    return resp.json()
 
 
-def test_upload_rejects_non_csv(user_id: int) -> None:
+def browser_upload(init: Any, body: bytes, content_type: str = "text/csv") -> None:
+    """Stands in for the browser posting the file straight to S3."""
+    storage.get_s3_client().put_object(
+        Bucket=BUCKET,
+        Key=init["presigned"]["fields"]["key"],
+        Body=body,
+        ContentType=content_type,
+    )
+
+
+def test_init_returns_presigned_post(user_id: int) -> None:
+    init = init_upload(user_id)
+    assert init["upload"]["status"] == "pending"
+    assert init["presigned"]["fields"]["Content-Type"] == "text/csv"
+
+
+def test_complete_before_upload_is_rejected(user_id: int) -> None:
+    init = init_upload(user_id)
+    assert (
+        client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code == 409
+    )
+
+
+def test_complete_after_upload(user_id: int) -> None:
+    init = init_upload(user_id)
+    browser_upload(init, CSV)
+    resp = client.post(f"/api/uploads/{init['upload']['id']}/complete")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "processing"
+
+
+def test_size_mismatch_fails_and_deletes(user_id: int) -> None:
+    init = init_upload(user_id, size=5)
+    browser_upload(init, CSV)
+    assert (
+        client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code == 422
+    )
+    assert storage.stat(init["presigned"]["fields"]["key"]) is None
+
+
+def test_rejects_unsupported_type(user_id: int) -> None:
     resp = client.post(
-        "api/uploads",
-        data={"user_id": str(user_id)},
-        files={"file": ("notes.txt", b"hello", "text/plain")},
+        "/api/uploads",
+        json={"user_id": user_id, "filename": "virus.exe", "size_bytes": 10},
     )
     assert resp.status_code == 415
 
 
-def test_upload_unknown_user() -> None:
+def test_rejects_over_250_mb(user_id: int) -> None:
     resp = client.post(
-        "api/uploads",
-        data={"user_id": "999999999"},
-        files={"file": ("a.csv", b"a\n1\n", "text/csv")},
+        "/api/uploads",
+        json={
+            "user_id": user_id,
+            "filename": "big.csv",
+            "size_bytes": 251 * 1024 * 1024,
+        },
     )
-    assert resp.status_code == 404
+    assert resp.status_code == 422
+
+
+def test_download_link(user_id: int) -> None:
+    init = init_upload(user_id)
+    browser_upload(init, CSV)
+    client.post(f"/api/uploads/{init['upload']['id']}/complete")
+    resp = client.get(f"/api/uploads/{init['upload']['id']}/download")
+    assert resp.status_code == 200
+    assert "X-Amz-Signature" in resp.json()["url"]

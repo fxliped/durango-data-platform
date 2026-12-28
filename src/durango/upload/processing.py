@@ -39,7 +39,7 @@ def connect_duckdb() -> duckdb.DuckDBPyConnection:
             "URL_STYLE 'path'",
             f"USE_SSL {'true' if url.scheme == 'https' else 'false'}",
         ]
-    con.execute(f"CREATE SELECT durango_s3 ({', '.join(options)})")
+    con.execute(f"CREATE SECRET durango_s3 ({', '.join(options)})")
     return con
 
 
