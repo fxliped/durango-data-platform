@@ -3,9 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import (
     FastAPI,
-    # File, Form,
     HTTPException,
-    # UploadFile,
     status,
 )
 
@@ -26,8 +24,6 @@ from durango.db.schemas import (
     WorkspaceCreate,
     WorkspaceRead,
 )
-
-# from durango.storage import FileTooLargeError, save_upload
 
 # Base.metadata.create_all(bind=engine)  # idempotent
 
@@ -231,71 +227,3 @@ def get_workspace(workspace_id: int, db: DbSession) -> models.Workspace:
             status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
         )
     return workspace
-
-
-# @app.get("api/uploads", response_model=list[DataUploadRead])
-# def get_posts(db: Annotated[Session, Depends(get_db)]):
-#     result = db.execute(select(models.FileMetadata))
-#     uploads = result.scalars().all()
-#     return uploads
-
-# ALLOWED_EXTENSIONS = {".csv": "text/csv", ".tsv": "text/tab-seperated-values"}
-
-
-# # Creating an upload
-# # Form() is used because the uploads arrive as multipart from data
-# @app.post(
-#     "/api/uploads",
-#     response_model=DataUploadRead,
-#     status_code=status.HTTP_201_CREATED,
-# )
-# def create_upload(
-#     file: Annotated[UploadFile, File(description="A CSV or TSV file")],
-#     # upload: DataUploadRead,
-#     db: DbSession,
-#     user_id: Annotated[
-#         int, Form()
-#     ],  # TEMP, will come from the logged in user once auth exists
-#     title: Annotated[str | None, Form(max_length=200)] = None,
-#     description: Annotated[str | None, Form(max_length=200)] = None,
-#     workspace_id: Annotated[int | None, Form()] = None,
-# ):
-#     if db.get(models.User, user_id) is None:
-#         raise HTTPException(
-#             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
-#         )
-#     if workspace_id and db.get(models.Workspace, workspace_id) is None:
-#         raise HTTPException(
-#             status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
-#         )
-
-#     filename = file.filename or "upload"
-#     suffix = Path(filename).suffix.lower()
-#     if suffix not in ALLOWED_EXTENSIONS:
-#         raise HTTPException(
-#             status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-#             "Only .csv and .tsv files are supported",
-#         )
-
-#     try:
-#         storage_key, size = save_upload(file.file, user_id, suffix)
-#     except FileTooLargeError:
-#         raise HTTPException(
-#             status.HTTP_413_CONTENT_TOO_LARGE, "File is larger than 250 MB"
-#         ) from None
-
-#     upload = models.FileMetadata(
-#         user_id=user_id,
-#         workspace_id=workspace_id,
-#         title=title,
-#         description=description,
-#         original_filename=filename,
-#         content_type=ALLOWED_EXTENSIONS[suffix],
-#         size_bytes=size,
-#         storage_key=storage_key,
-#     )
-#     db.add(upload)  # adds new user to the passed in db
-#     db.commit()
-#     db.refresh(upload)  # reloads the object from the database
-
-#     return upload

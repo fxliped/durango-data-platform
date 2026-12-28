@@ -79,6 +79,33 @@ class DatasetDetail(DataUploadRead):
     columns: list[DatasetColumnRead]
 
 
+class UploadInit(BaseModel):
+    """First step: client describes the file about to be uploaded"""
+
+    user_id: int
+    filename: str = Field(min_length=1, max_length=200)
+    size_bytes: int = Field(gt=0, le=250 * 1024 * 1024)
+    title: str | None = Field(default=None, max_length=200)
+    description: str | None = Field(default=None, max_length=200)
+    workspace_id: int | None = None
+
+
+class PresignedPost(BaseModel):
+    url: str
+    fields: dict[str, str]
+    expires_in: int
+
+
+class UploadInitResponse(BaseModel):
+    upload: DataUploadRead
+    presigned: PresignedPost
+
+
+class DownloadUrl(BaseModel):
+    url: str
+    expires_in: int
+
+
 # class UserUpdate
 # class DatasetUpdate
 # class ColumnProfile
