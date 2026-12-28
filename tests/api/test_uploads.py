@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from durango import storage
 from durango.main import app
+from durango.upload import storage
 
 client = TestClient(app)
 

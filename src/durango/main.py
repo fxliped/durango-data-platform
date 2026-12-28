@@ -1,9 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated  # type safe dependencies
 
-from fastapi import (  # , Request
-    Depends,
+from fastapi import (
     FastAPI,
     # File, Form,
     HTTPException,
@@ -17,10 +15,10 @@ from fastapi import (  # , Request
 # from fastapi.templating import Jinja2Templates
 # from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
 
+from durango.api.deps import DbSession
 from durango.db import models
-from durango.db.database import engine, get_db
+from durango.db.database import engine
 from durango.db.schemas import (
     DataUploadRead,
     UserCreate,
@@ -41,11 +39,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Durango API", lifespan=lifespan)
-
-# tells, in a type hint, that the parameter is a SQLAlchemy `Session`, and FastAPI should get its value by calling get_db() for each request
-DbSession = Annotated[
-    Session, Depends(get_db)
-]  # write the dependency once. 'Dependency injection'
 
 
 # --- health ---

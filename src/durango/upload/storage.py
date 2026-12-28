@@ -54,7 +54,7 @@ def raw_key(user_id: int, suffix: str) -> str:
     return f"raw/{user_id}/{uuid.uuid4().hex}{suffix}"
 
 
-def proccessed_key(user_id: int, upload_id: int) -> str:
+def processed_key(user_id: int, upload_id: int) -> str:
     """Where the analytics-ready Parquet copy lives."""
     return f"processesed/{user_id}/{upload_id}.parquet"
 

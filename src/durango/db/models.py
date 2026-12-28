@@ -117,6 +117,7 @@ class WorkspaceMember(Base):
 
 
 class DataStatus(enum.StrEnum):
+    PENDING = "pending"
     UPLOADED = "uploaded"
     PROCESSING = "processing"
     READY = "ready"
@@ -144,20 +145,13 @@ class FileMetadata(TimestampMixin, Base):  # metadata of the upload
     original_filename: Mapped[str] = mapped_column(String(200))
     content_type: Mapped[str] = mapped_column(String(100))
     size_bytes: Mapped[int] = mapped_column(BigInteger)
-    # link to the file/upload contents, which will be in S3, of where the raw bytes are stored
-    storage_key: Mapped[str] = mapped_column(
-        String, nullable=False
-    )  # S3 location later
     row_count: Mapped[int | None] = mapped_column(BigInteger)
-    status: Mapped[DataStatus] = mapped_column(
-        Enum(DataStatus, native_enum=False, length=20), default=DataStatus.UPLOADED
-    )
     error_message: Mapped[str | None] = mapped_column(Text)
 
     # return the link where the image of the data is stored in S3
-    data_image: Mapped[str | None] = mapped_column(
-        String(200), nullable=True, default=None
-    )
+    # data_image: Mapped[str | None] = mapped_column(
+    #     String(200), nullable=True, default=None
+    # )
 
     user: Mapped[User] = relationship(back_populates="uploads")
     workspace: Mapped[Workspace | None] = relationship(back_populates="uploads")
@@ -166,13 +160,19 @@ class FileMetadata(TimestampMixin, Base):  # metadata of the upload
         cascade="all, delete-orphan",
         order_by="DatasetColumn.position",
     )
+    # link to the file/upload contents, which will be in S3, of where the raw bytes are stored
+    storage_key: Mapped[str] = mapped_column(String(500), unique=True)
+    processed_key: Mapped[str | None] = mapped_column(String(500))
+    status: Mapped[DataStatus] = mapped_column(
+        Enum(DataStatus, native_enum=False, length=20), default=DataStatus.PENDING
+    )
 
     # this will be a path to S3
-    @property
-    def image_path(self) -> str:
-        if self.data_image:
-            return f"uploads/images/{self.data_image}"
-        return "static/images/default.jpg"
+    # @property
+    # def image_path(self) -> str:
+    #     if self.data_image:
+    #         return f"uploads/images/{self.data_image}"
+    #     return "static/images/default.jpg"
 
 
 class DatasetColumn(Base):  # data extracted from the upload
