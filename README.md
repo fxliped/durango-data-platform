@@ -4,46 +4,61 @@
   <img src="docs/assets/banner-dark.png" alt="Durango — turn data into decisions">
 </p>
 
-
 <p align="center">
+  <a href="https://github.com/fxliped/durango-data-platform/actions/workflows/ci.yml"><img src="https://github.com/fxliped/durango-data-platform/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <img src="https://img.shields.io/badge/python-3.14-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.14">
   <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
   <img src="https://img.shields.io/badge/Postgres-18-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="Postgres 18">
+  <img src="https://img.shields.io/badge/DuckDB-Parquet-FFF000?style=flat-square&logo=duckdb&logoColor=black" alt="DuckDB + Parquet">
+  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 19">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-FFC93C?style=flat-square" alt="License: MIT"></a>
-  <!-- Add a CI status badge here once GitHub Actions is set up -->
 </p>
 
-<!-- One or two sentences: what it is + who it's for. Draft below, rewrite in your own words. -->
 Durango is the open-source data platform for teams to upload their data and get clear insights they can act on, without being a data expert. The platform is built on the fundamentals of ease of use for everybody. Teams can utilize their data's full capabilities, and have access to features to turn data into impact, simply and without headache. Built first for humanitarian and crisis-response teams.
 
-> **Status:** early development. APIs and data models will change.
+> **Status:** early development. The upload pipeline, sign-in, and workspaces work end to end. APIs and data models will still change.
 
-
-
-## Key Capabilities / Features
-
-<!-- Be honest about what works today vs. what's planned. Reviewers and contributors trust a README that doesn't oversell. -->
+## Features
 
 | Capability | Status |
 |---|---|
-| User accounts (create / fetch) | 🚧 In progress |
-| Upload CSV / TSV data | 📋 Planned |
-| Track changes across uploads | 📋 Planned |
-| Insights on uploaded data | 📋 Planned |
-| Shared organization workspaces | 📋 Planned |
-| AI-assisted insights | 📋 Planned |
+| Sign in with Google, GitHub, or email (OIDC via Keycloak) | ✅ Done |
+| Upload CSV / TSV / images straight to S3 (presigned POST, up to 250 MB) | ✅ Done |
+| Automatic profiling: CSV → Parquet with DuckDB, row count, column types, null counts | ✅ Done |
+| Data preview and download | ✅ Done |
+| Workspaces with roles (owner / editor / viewer), per-user access on every route | ✅ Done |
+| Web app: homepage, datasets, workspaces (dark UI) | ✅ Done |
+| Invite members and share workspaces | 🚧 Next |
+| Query datasets (filter / group / aggregate over Parquet) | 📋 Planned |
+| Track changes across versions of a dataset | 📋 Planned |
+| AI-assisted insights in plain language (Claude) | 📋 Planned |
+| Offline-friendly, resumable uploads for poor field connections | 📋 Planned |
 
 ## Architecture
 
-<!-- A diagram (even a simple Mermaid one) + the stack. Link to docs/design.md for the deep dive. -->
+```mermaid
+flowchart LR
+    U[Browser<br/>React + TypeScript] -- "1. sign in (OIDC + PKCE)" --> K[Keycloak<br/>Google · GitHub · email]
+    U -- "2. API calls with access token" --> A[FastAPI]
+    A -- "verify token (JWKS)" --> K
+    A -- metadata --> P[(PostgreSQL<br/>users · workspaces · datasets · columns)]
+    A -- "3. presigned POST" --> U
+    U -- "4. upload file directly" --> S[(S3<br/>raw/ · processed/)]
+    A -- "5. background job: CSV → Parquet (DuckDB)" --> S
+```
+
+**Postgres holds facts about the data; object storage holds the data.** Uploaded files never pass through the API server: the browser sends them straight to S3, and a background job converts them to Parquet and records the profile in Postgres. Queries run with DuckDB over the Parquet files, so user tables never bloat the metadata database.
 
 | Layer | Technology |
 |---|---|
-| API | Python 3.14, FastAPI |
-| Database | PostgreSQL 18 (SQLAlchemy 2, Alembic migrations) |
-| File storage | S3 (MinIO locally) — planned |
-| Cache | Redis — planned |
+| Web app | React 19, TypeScript, Vite, TanStack Query, react-oidc-context |
+| API | Python 3.14, FastAPI, Pydantic v2 |
+| Auth | Keycloak (OIDC); the API only verifies JWTs, so any OIDC provider works |
+| Metadata database | PostgreSQL 18, SQLAlchemy 2, Alembic migrations |
+| File storage | S3 (RustFS locally) |
+| Processing | DuckDB → Parquet |
 | Local environment | Docker Compose, uv |
+| Quality | pytest (~98% coverage, moto + real-S3 integration tests), ruff, mypy, oxlint, GitHub Actions |
 
 See [docs/design.md](docs/design.md) for the full design.
 
@@ -52,67 +67,82 @@ See [docs/design.md](docs/design.md) for the full design.
 ### Prerequisites
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/)
-- [uv](https://docs.astral.sh/uv/)
-- Python 3.14 (uv installs it for you)
+- [uv](https://docs.astral.sh/uv/) (installs Python 3.14 for you)
+- [Node.js](https://nodejs.org/) 24
 
 ### Setup
 
 ```bash
 git clone https://github.com/fxliped/durango-data-platform.git
 cd durango-data-platform
-cp .env.example .env          # then set your own values
-docker compose up -d          # start Postgres
-uv sync                       # install dependencies
-uv run uvicorn durango.main:app --reload
+cp .env.example .env             # then set your own values
+docker compose up -d             # Postgres, S3 (RustFS), Keycloak
+uv sync                          # Python dependencies
+uv run alembic upgrade head      # create the database tables
+uv run uvicorn durango.main:app --reload    # API → http://localhost:8000/docs
 ```
 
-<!-- Add the migration step here once Alembic is set up: uv run alembic upgrade head -->
+In a second terminal:
 
+```bash
+cd web
+cp .env.example .env.local
+npm install
+npm run dev                      # web app → http://localhost:5173
+```
+
+Email sign-up works out of the box. For Google or GitHub sign-in, create OAuth apps and put their client IDs and secrets in `.env` (redirect URI: `http://localhost:8080/realms/durango/broker/<google|github>/endpoint`).
 
 ## Development
 
 ### Project structure
 
-<!-- A short tree of the main folders and what lives in each. -->
-
 ```
 src/durango/
-├── main.py        # FastAPI app and routes
-├── config.py      # settings, read from .env
-└── db/            # database engine, models, schemas
-docs/              # design doc and ADRs
-tests/             # pytest tests
+├── main.py          # FastAPI app: wires the routers, /health
+├── config.py        # settings, read from .env
+├── api/             # routes: auth (token check), users, workspaces, uploads
+├── db/              # engine, models, schemas
+├── upload/          # S3 storage, DuckDB processing, previews
+└── migrations/      # Alembic
+web/                 # React app
+infra/keycloak/      # Keycloak realm (imported on first start)
+tests/               # api/ (fast, S3 faked with moto), integration/ (real S3)
+docs/                # design doc and ADRs
 ```
 
 ### Running checks
 
-<!-- The commands a contributor runs before opening a PR. -->
-
 ```bash
-uv run ruff check src tests
-uv run mypy src
-uv run pytest
+make check    # pre-commit (ruff), mypy, alembic check, pytest
+make web      # oxlint + type-check + build
 ```
 
-Pre-commit runs formatting and lint checks on every commit (`uv run pre-commit install` once).
+Pre-commit runs formatting and lint checks on every commit (`uv run pre-commit install` once). CI runs the same checks on every push and pull request.
 
 ## Roadmap
 
-<!-- The next 3-5 milestones, in order. Link GitHub issues or milestones once you use them. -->
+1. **Sharing:** invite members to workspaces, manage roles
+2. **Querying:** filter / group / aggregate endpoint over Parquet with DuckDB
+3. **AI insights:** plain-language findings on a dataset with the Claude API
+4. **Reliability:** a real job queue (Redis) instead of in-process background tasks; resumable multipart uploads for poor connections
+5. **Scale:** a PySpark job writing partitioned Parquet; dataset versioning
+6. **Production:** deploy to AWS (RDS, S3, Keycloak in production mode, HTTPS)
 
 ## Design Decisions
 
-<!-- Short list linking each Architecture Decision Record. One line on the "why" for each. -->
+- [ADR 0001: Use PostgreSQL](docs/adr/0001-use-postgres.md): ease of use, ACID compliance, and room to scale.
+- Files go straight to S3 with presigned POSTs: the API never carries large uploads, and S3 enforces the size limit.
+- Postgres for metadata, Parquet + DuckDB for the data: fast columnar queries without loading every table into Postgres.
+- Keycloak over a hosted auth service: free, self-hostable where data must stay in-region, and supports organisation SSO. The API only depends on standard OIDC.
 
-- [ADR 0001: Use PostgreSQL](docs/adr/0001-use-postgres.md) — ease of use, ACID compliance, and room to scale.
+## Contributing
 
-## Development
-
-<!-- How to propose changes: branch → PR → review. Link a CONTRIBUTING.md once you write one. -->
+Create a feature branch, keep commits small, and use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `chore:`, `test:`). Run `make check` and `make web` before pushing.
 
 ## Security
 
-<!-- How to report a vulnerability privately (e.g. GitHub Security Advisories), and a reminder that secrets never go in the repo. -->
+Please report vulnerabilities privately through [GitHub Security Advisories](https://github.com/fxliped/durango-data-platform/security/advisories/new), not in public issues. Secrets live only in `.env`, which is never committed.
 
 ## License
 
