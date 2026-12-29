@@ -1,20 +1,22 @@
 """Process for uploading files, from presign/initialization -> client uploads -> background processing"""
 
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, status
 
 from durango.api.deps import DbSession
 from durango.db import models
 from durango.db.schemas import (
     DatasetDetail,
+    DatasetPreview,
     DataUploadRead,
     DownloadUrl,
     PresignedPost,
     UploadInit,
     UploadInitResponse,
 )
-from durango.upload import storage
+from durango.upload import analytics, storage
 from durango.upload.processing import process_upload
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
@@ -29,6 +31,7 @@ ALLOWED_TYPES = {
 }
 
 
+# why do we have separate functions for initializing uploads and completing an upload
 def _get_upload(db: DbSession, upload_id: int) -> models.FileMetadata:
     # What exactly does this db.get do?
     upload = db.get(models.FileMetadata, upload_id)
@@ -139,3 +142,28 @@ def download_upload(upload_id: int, db: DbSession) -> DownloadUrl:
         raise HTTPException(status.HTTP_409_CONFLICT, f"Upload is {upload.status}")
     url = storage.presigned_download(upload.storage_key, upload.original_filename)
     return DownloadUrl(url=url, expires_in=storage.PRESIGN_EXPIRES_SECONDS)
+
+
+# adding new route
+@router.get("/{upload_id}/preview", response_model=DatasetPreview)
+def preview_upload(
+    upload_id: int,
+    db: DbSession,
+    # what does this "Query" do, what is ge and le
+    limit: Annotated[int, Query(ge=1, le=analytics.MAX_PREVIEW_ROWS)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> DatasetPreview:
+    """A preview of rows from the processed Parquet file."""
+    upload = _get_upload(db, upload_id)
+    if upload.status != models.DataStatus.READY or upload.processed_key is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail=f"Upload is {upload.status}, not ready"
+        )
+    columns, rows = analytics.preview(upload.processed_key, limit, offset)
+    return DatasetPreview(
+        columns=columns,
+        rows=rows,
+        offset=offset,
+        limit=limit,
+        total_rows=upload.row_count,
+    )

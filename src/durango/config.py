@@ -51,6 +51,19 @@ class S3Settings(BaseSettings):
         return v or None
 
 
+class AppSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=ENV_PATH, env_prefix="APP_", extra="ignore"
+    )
+    # what exactly is cors, is this middleware? what does the middleware in this project do for us
+    cors_origins: list[str] = ["http://localhost:5173"]
+
+
+@lru_cache
+def get_app_settings() -> AppSettings:
+    return AppSettings()
+
+
 # always returns the value that was returned the first time
 # but here it always returns the same value (bc no args)
 @lru_cache

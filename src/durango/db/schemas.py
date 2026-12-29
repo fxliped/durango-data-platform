@@ -1,6 +1,7 @@
 # Core entities: this class defines what the API accepts and returns
 # Simply - what objects or entities are persisted or exchanged within the system
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -106,10 +107,17 @@ class DownloadUrl(BaseModel):
     expires_in: int
 
 
+class DatasetPreview(BaseModel):
+    columns: list[str]
+    rows: list[list[Any]]
+    offset: int
+    limit: int
+    total_rows: int | None
+
+
 # class UserUpdate
 # class DatasetUpdate
 # class ColumnProfile
-# class DatasetPreview
 # class QueryRequest # for a DuckDB filter, group, agg
 # class QueryResult
 # class WorkspaceMemberCreate

@@ -6,16 +6,12 @@ from fastapi import (
     HTTPException,
     status,
 )
-
-# from fastapi.staticfiles import StaticFiles
-# from fastapi.exceptions import RequestValidationError
-# from fastapi.responses import JSONResponse
-# from fastapi.templating import Jinja2Templates
-# from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 
 from durango.api import uploads
 from durango.api.deps import DbSession
+from durango.config import get_app_settings
 from durango.db import models
 from durango.db.database import engine
 from durango.db.schemas import (
@@ -36,6 +32,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Durango API", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_app_settings().cors_origins,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 app.include_router(uploads.router)
 
 

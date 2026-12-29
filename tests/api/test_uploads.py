@@ -124,3 +124,32 @@ def test_download_link(user_id: int) -> None:
     resp = client.get(f"/api/uploads/{init['upload']['id']}/download")
     assert resp.status_code == 200
     assert "X-Amz-Signature" in resp.json()["url"]
+
+
+def test_preview_not_read_is_409(user_id: int) -> None:
+    init = init_upload(user_id)
+    assert client.get(f"/api/uploads/{init['upload']['id']}/preview").status_code == 409
+
+
+def test_preview_limit_is_capped(user_id: int) -> None:
+    init = init_upload(user_id)
+    # what does this signature mean, is this saying the preview is invalid here
+    # what sends us to this preview url then?
+    assert (
+        client.get(
+            f"/api/uploads/{init['upload']['id']}/preview?limit=10000"
+        ).status_code
+        == 422
+    )
+
+
+# why is this a needed test, is this something that CORS blocks?
+def test_cors_allows_web_ui() -> None:
+    resp = client.options(
+        "/api/uploads",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert resp.headers["access-control-allow-origin"] == "http://localhost:5173"
