@@ -59,6 +59,25 @@ class AppSettings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:5173"]
 
 
+class AuthSettings(BaseSettings):
+    """The OIDC identity provider (Keycloak locally) that signs our access tokens."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_PATH, env_prefix="AUTH_", extra="ignore"
+    )
+
+    # tokens must come from this issuer (its /.well-known/openid-configuration
+    # tells us where the public signing keys live)...
+    issuer: str = "http://localhost:8080/realms/durango"
+    # ...and be meant for this API (the token's `aud` claim)
+    audience: str = "durango-api"
+
+
+@lru_cache
+def get_auth_settings() -> AuthSettings:
+    return AuthSettings()
+
+
 @lru_cache
 def get_app_settings() -> AppSettings:
     return AppSettings()
@@ -68,7 +87,7 @@ def get_app_settings() -> AppSettings:
 # but here it always returns the same value (bc no args)
 @lru_cache
 def get_s3_settings() -> S3Settings:
-    return S3Settings()
+    return S3Settings()  # pyright: ignore[reportCallIssue] (values come from env/.env)
 
 
-settings = Settings()
+settings = Settings()  # pyright: ignore[reportCallIssue] (values come from env/.env)
