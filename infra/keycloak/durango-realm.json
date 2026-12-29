@@ -1,0 +1,70 @@
+{
+  "realm": "durango",
+  "displayName": "Durango",
+  "loginTheme": "keycloak.v2",
+  "enabled": true,
+  "sslRequired": "${REALM_SSL_REQUIRED:external}",
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": true,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "rememberMe": true,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 28800,
+  "clients": [
+    {
+      "clientId": "durango-web",
+      "name": "Durango web app",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["${DURANGO_WEB_URL:http://localhost:5173}/*"],
+      "webOrigins": ["${DURANGO_WEB_URL:http://localhost:5173}"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${DURANGO_WEB_URL:http://localhost:5173}/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "durango-api audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "durango-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "identityProviders": [
+    {
+      "alias": "google",
+      "providerId": "google",
+      "enabled": true,
+      "trustEmail": true,
+      "hideOnLogin": true,
+      "config": {
+        "clientId": "${GOOGLE_CLIENT_ID:not-configured}",
+        "clientSecret": "${GOOGLE_CLIENT_SECRET:not-configured}",
+        "syncMode": "IMPORT"
+      }
+    },
+    {
+      "alias": "github",
+      "providerId": "github",
+      "enabled": true,
+      "trustEmail": true,
+      "hideOnLogin": true,
+      "config": {
+        "clientId": "${GITHUB_CLIENT_ID:not-configured}",
+        "clientSecret": "${GITHUB_CLIENT_SECRET:not-configured}",
+        "syncMode": "IMPORT"
+      }
+    }
+  ]
+}

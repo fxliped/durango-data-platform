@@ -43,7 +43,11 @@ class User(TimestampMixin, Base):  # TimestampMixin
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    username: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    # the identity provider's id for this person (the token's `sub` claim):
+    # how we recognize them on every request; never changes
+    auth_subject: Mapped[str] = mapped_column(String(255), unique=True)
+    # profile fields below are copied from the token on sign-in
+    username: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
 
     subscription: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -72,7 +76,7 @@ class Workspace(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(100))
-    content: Mapped[str] = mapped_column(Text)
+    # content: Mapped[str] = mapped_column(Text)
     owner_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id"), nullable=False, index=True
     )
