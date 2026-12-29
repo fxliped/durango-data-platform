@@ -22,12 +22,6 @@ class ORMModel(BaseModel):
     # Pydantic reads attributes from a SQLAlchmey object
 
 
-# expected when creating a user
-class UserCreate(BaseModel):  # UserBase
-    username: str = Field(min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_]+$")
-    email: EmailStr = Field(max_length=60)
-
-
 # properties returned to the client (Response - omits password)
 class UserRead(ORMModel):  # UserBase
     # allows Pydantic to read data directly from ORM/database objects
@@ -41,7 +35,7 @@ class UserRead(ORMModel):  # UserBase
 
 class WorkspaceCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    owner_id: int
+    # owner_id: int
 
 
 class WorkspaceRead(ORMModel):
@@ -70,9 +64,11 @@ class DataUploadRead(ORMModel):
     title: str
     description: str | None
     original_filename: str
+    content_type: str
     size_bytes: int
     row_count: int | None
     status: DataStatus
+    error_message: str | None
     created_at: datetime
 
 
@@ -83,7 +79,7 @@ class DatasetDetail(DataUploadRead):
 class UploadInit(BaseModel):
     """First step: client describes the file about to be uploaded"""
 
-    user_id: int
+    # user_id: int
     filename: str = Field(min_length=1, max_length=200)
     size_bytes: int = Field(gt=0, le=250 * 1024 * 1024)
     title: str | None = Field(default=None, max_length=200)
