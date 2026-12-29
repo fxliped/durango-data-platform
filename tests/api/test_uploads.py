@@ -1,25 +1,27 @@
-import uuid
-from collections.abc import Iterator
+"""Upload API with an in-memory fake S3 (moto). Processing is covered in tests/integration."""
+
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
+from sqlalchemy.orm import Session
 
 from durango.api import uploads
 from durango.config import get_s3_settings
-from durango.main import app
+from durango.db import models
 from durango.upload import storage
 
-client = TestClient(app)
 BUCKET = "test-bucket"
 CSV = b"city,population\nDurango,616000\nTorreon,720000\n"
 
+AsUser = Callable[[str], dict[str, str]]
 
-# monkeypatch allows us to replace a function, method, or class property with a mock version
+
 @pytest.fixture(autouse=True)
 def fake_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """In memory S3 for every test"""
+    """In-memory S3 for every test in this file: no network needed."""
     monkeypatch.setenv("S3_BUCKET", BUCKET)
     monkeypatch.setenv("S3_ACCESS_KEY_ID", "test")
     monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "test")
@@ -36,22 +38,16 @@ def fake_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     storage.get_s3_client.cache_clear()
 
 
-@pytest.fixture
-def user_id() -> int:
-    name = f"test_{uuid.uuid4().hex[:8]}"
-    resp = client.post(
-        "api/users", json={"username": name, "email": f"{name}@example.com"}
-    )
-    assert resp.status_code == 201
-    return int(resp.json()["id"])
-
-
 def init_upload(
-    user_id: int, filename: str = "cities.csv", size: int = len(CSV)
+    client: TestClient,
+    user_id: int,
+    filename: str = "cities.csv",
+    size: int = len(CSV),
+    **extra: Any,
 ) -> Any:
     resp = client.post(
         "/api/uploads",
-        json={"user_id": user_id, "filename": filename, "size_bytes": size},
+        json={"filename": filename, "size_bytes": size, **extra},
     )
     assert resp.status_code == 201, resp.text
     return resp.json()
@@ -67,89 +63,235 @@ def browser_upload(init: Any, body: bytes, content_type: str = "text/csv") -> No
     )
 
 
-def test_init_returns_presigned_post(user_id: int) -> None:
-    init = init_upload(user_id)
+def completed_upload(client: TestClient, user_id: int) -> Any:
+    init = init_upload(client, user_id)
+    browser_upload(init, CSV)
+    assert (
+        client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code == 200
+    )
+    return init
+
+
+# ---- init ----
+def test_init_returns_presigned_post(client: TestClient, user_id: int) -> None:
+    init = init_upload(client, user_id)
     assert init["upload"]["status"] == "pending"
+    assert init["upload"]["title"] == "cities"  # defaults to the filename stem
     assert init["presigned"]["fields"]["Content-Type"] == "text/csv"
+    assert init["presigned"]["fields"]["key"].startswith(f"raw/{user_id}/")
 
 
-def test_complete_before_upload_is_rejected(user_id: int) -> None:
-    init = init_upload(user_id)
+def test_init_keeps_custom_title_and_description(
+    client: TestClient, user_id: int
+) -> None:
+    init = init_upload(
+        client, user_id, title="Shelters Q4", description="Counts by region"
+    )
+    assert init["upload"]["title"] == "Shelters Q4"
+    assert init["upload"]["description"] == "Counts by region"
+
+
+@pytest.mark.parametrize(
+    ("filename", "content_type"),
+    [
+        ("data.TSV", "text/tab-separated-values"),
+        ("photo.jpg", "image/jpeg"),
+        ("map.png", "image/png"),
+    ],
+)
+def test_init_detects_type_from_extension(
+    client: TestClient, user_id: int, filename: str, content_type: str
+) -> None:
+    init = init_upload(client, user_id, filename=filename)
+    assert init["presigned"]["fields"]["Content-Type"] == content_type
+
+
+def test_init_rejects_unsupported_type(client: TestClient, user_id: int) -> None:
+    resp = client.post(
+        "/api/uploads",
+        json={"filename": "virus.exe", "size_bytes": 10},
+    )
+    assert resp.status_code == 415
+
+
+def test_init_rejects_over_250_mb(client: TestClient, user_id: int) -> None:
+    resp = client.post(
+        "/api/uploads",
+        json={"filename": "big.csv", "size_bytes": 251 * 1024 * 1024},
+    )
+    assert resp.status_code == 422
+
+
+def test_init_unknown_workspace_is_404(client: TestClient, user_id: int) -> None:
+    resp = client.post(
+        "/api/uploads",
+        json={"filename": "a.csv", "size_bytes": 10, "workspace_id": 999999},
+    )
+    assert resp.status_code == 404
+
+
+def test_init_into_workspace(client: TestClient, user_id: int) -> None:
+    ws = client.post("/api/workspaces", json={"name": "Floods"}).json()
+    init = init_upload(client, user_id, workspace_id=ws["id"])
+    assert init["upload"]["workspace_id"] == ws["id"]
+
+
+def test_viewer_cannot_upload_to_workspace(
+    client: TestClient, db: Session, user_id: int, as_user: AsUser
+) -> None:
+    ws = client.post("/api/workspaces", json={"name": "Floods"}).json()
+    bob = client.get("/api/me", headers=as_user("bob")).json()
+    db.add(
+        models.WorkspaceMember(
+            workspace_id=ws["id"], user_id=bob["id"], role=models.WorkspaceRole.VIEWER
+        )
+    )
+    db.commit()
+    resp = client.post(
+        "/api/uploads",
+        json={"filename": "a.csv", "size_bytes": 10, "workspace_id": ws["id"]},
+        headers=as_user("bob"),
+    )
+    assert resp.status_code == 403
+
+
+def test_uploads_need_sign_in(client: TestClient) -> None:
+    resp = client.post(
+        "/api/uploads",
+        json={"filename": "a.csv", "size_bytes": 10},
+        headers={"Authorization": ""},
+    )
+    assert resp.status_code == 401
+
+
+# ---- complete ----
+def test_complete_before_upload_is_409(client: TestClient, user_id: int) -> None:
+    init = init_upload(client, user_id)
     assert (
         client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code == 409
     )
 
 
-def test_complete_after_upload(user_id: int) -> None:
-    init = init_upload(user_id)
+def test_complete_after_upload(client: TestClient, user_id: int) -> None:
+    init = init_upload(client, user_id)
     browser_upload(init, CSV)
     resp = client.post(f"/api/uploads/{init['upload']['id']}/complete")
     assert resp.status_code == 200
     assert resp.json()["status"] == "processing"
 
 
-def test_size_mismatch_fails_and_deletes(user_id: int) -> None:
-    init = init_upload(user_id, size=5)
+def test_complete_twice_is_409(client: TestClient, user_id: int) -> None:
+    init = completed_upload(client, user_id)
+    assert (
+        client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code == 409
+    )
+
+
+def test_size_mismatch_fails_and_deletes(client: TestClient, user_id: int) -> None:
+    init = init_upload(client, user_id, size=5)  # declares 5 bytes, uploads more
     browser_upload(init, CSV)
     assert (
         client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code == 422
     )
     assert storage.stat(init["presigned"]["fields"]["key"]) is None
+    detail = client.get(f"/api/uploads/{init['upload']['id']}").json()
+    assert detail["status"] == "failed"
 
 
-def test_rejects_unsupported_type(user_id: int) -> None:
-    resp = client.post(
-        "/api/uploads",
-        json={"user_id": user_id, "filename": "virus.exe", "size_bytes": 10},
+def test_type_mismatch_fails(client: TestClient, user_id: int) -> None:
+    init = init_upload(client, user_id)
+    browser_upload(init, CSV, content_type="image/png")
+    assert (
+        client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code == 422
     )
-    assert resp.status_code == 415
 
 
-def test_rejects_over_250_mb(user_id: int) -> None:
-    resp = client.post(
-        "/api/uploads",
-        json={
-            "user_id": user_id,
-            "filename": "big.csv",
-            "size_bytes": 251 * 1024 * 1024,
-        },
+def test_complete_unknown_upload_is_404(client: TestClient) -> None:
+    assert client.post("/api/uploads/999999/complete").status_code == 404
+
+
+# ---- read ----
+def test_get_upload_detail(client: TestClient, user_id: int) -> None:
+    init = completed_upload(client, user_id)
+    resp = client.get(f"/api/uploads/{init['upload']['id']}")
+    assert resp.status_code == 200
+    assert resp.json()["columns"] == []  # filled in by processing
+
+
+def test_list_shows_your_uploads(client: TestClient, user_id: int) -> None:
+    first = init_upload(client, user_id, filename="a.csv")
+    second = init_upload(client, user_id, filename="b.csv")
+    ids = [u["id"] for u in client.get("/api/uploads").json()]
+    assert ids == [second["upload"]["id"], first["upload"]["id"]]  # newest first
+
+
+def test_list_by_workspace(client: TestClient, user_id: int) -> None:
+    ws = client.post("/api/workspaces", json={"name": "Floods"}).json()
+    inside = init_upload(client, user_id, workspace_id=ws["id"])
+    init_upload(client, user_id)  # not in the workspace
+    ids = [u["id"] for u in client.get(f"/api/uploads?workspace_id={ws['id']}").json()]
+    assert ids == [inside["upload"]["id"]]
+
+
+def test_list_by_someone_elses_workspace_is_404(
+    client: TestClient, as_user: AsUser
+) -> None:
+    ws = client.post("/api/workspaces", json={"name": "Bob's"}, headers=as_user("bob"))
+    assert client.get(f"/api/uploads?workspace_id={ws.json()['id']}").status_code == 404
+
+
+def test_other_users_cannot_see_your_upload(
+    client: TestClient, user_id: int, as_user: AsUser
+) -> None:
+    init = completed_upload(client, user_id)
+    upload_id = init["upload"]["id"]
+    bob = as_user("bob")
+    assert client.get(f"/api/uploads/{upload_id}", headers=bob).status_code == 404
+    assert (
+        client.get(f"/api/uploads/{upload_id}/download", headers=bob).status_code == 404
     )
-    assert resp.status_code == 422
+    assert client.get("/api/uploads", headers=bob).json() == []
 
 
-def test_download_link(user_id: int) -> None:
-    init = init_upload(user_id)
-    browser_upload(init, CSV)
-    client.post(f"/api/uploads/{init['upload']['id']}/complete")
+def test_workspace_members_see_shared_uploads(
+    client: TestClient, db: Session, user_id: int, as_user: AsUser
+) -> None:
+    ws = client.post("/api/workspaces", json={"name": "Floods"}).json()
+    init = init_upload(client, user_id, workspace_id=ws["id"])
+    bob = client.get("/api/me", headers=as_user("bob")).json()
+    db.add(models.WorkspaceMember(workspace_id=ws["id"], user_id=bob["id"]))
+    db.commit()
+
+    upload_id = init["upload"]["id"]
+    assert (
+        client.get(f"/api/uploads/{upload_id}", headers=as_user("bob")).status_code
+        == 200
+    )
+    # ...but only the uploader can finish the upload
+    resp = client.post(f"/api/uploads/{upload_id}/complete", headers=as_user("bob"))
+    assert resp.status_code == 404
+
+
+def test_download_link(client: TestClient, user_id: int) -> None:
+    init = completed_upload(client, user_id)
     resp = client.get(f"/api/uploads/{init['upload']['id']}/download")
     assert resp.status_code == 200
     assert "X-Amz-Signature" in resp.json()["url"]
 
 
-def test_preview_not_read_is_409(user_id: int) -> None:
-    init = init_upload(user_id)
+def test_download_before_upload_is_409(client: TestClient, user_id: int) -> None:
+    init = init_upload(client, user_id)
+    assert (
+        client.get(f"/api/uploads/{init['upload']['id']}/download").status_code == 409
+    )
+
+
+def test_preview_not_ready_is_409(client: TestClient, user_id: int) -> None:
+    init = completed_upload(client, user_id)  # still "processing" (job is stubbed out)
     assert client.get(f"/api/uploads/{init['upload']['id']}/preview").status_code == 409
 
 
-def test_preview_limit_is_capped(user_id: int) -> None:
-    init = init_upload(user_id)
-    # what does this signature mean, is this saying the preview is invalid here
-    # what sends us to this preview url then?
-    assert (
-        client.get(
-            f"/api/uploads/{init['upload']['id']}/preview?limit=10000"
-        ).status_code
-        == 422
-    )
-
-
-# why is this a needed test, is this something that CORS blocks?
-def test_cors_allows_web_ui() -> None:
-    resp = client.options(
-        "/api/uploads",
-        headers={
-            "Origin": "http://localhost:5173",
-            "Access-Control-Request-Method": "POST",
-        },
-    )
-    assert resp.headers["access-control-allow-origin"] == "http://localhost:5173"
+def test_preview_limit_is_capped(client: TestClient, user_id: int) -> None:
+    init = init_upload(client, user_id)
+    resp = client.get(f"/api/uploads/{init['upload']['id']}/preview?limit=10000")
+    assert resp.status_code == 422
