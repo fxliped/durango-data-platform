@@ -6,7 +6,8 @@ renaming a Python function doesn't orphan jobs already waiting in Redis.
 """
 
 import logging
-from typing import Any
+from collections.abc import Callable
+from typing import Any, NoReturn
 
 from celery import Task
 from celery.exceptions import SoftTimeLimitExceeded
@@ -71,20 +72,19 @@ class UploadTask(Task):  # type: ignore[type-arg]
         )
         mark_failed(args[0], message)
 
+    def run_retrying(self, job: Callable[[int], None], upload_id: int) -> None:
+        """Run `job(upload_id)`; retry only transient S3/DB/network errors, with backoff.
 
-@app.task(
-    bind=True,
-    base=UploadTask,
-    name="durango.uploads.process",
-    max_retries=get_queue_settings().max_retries,
-)
-def process_upload_task(self: UploadTask, upload_id: int) -> None:
-    """Profile an upload (CSV -> Parquet). Retries only transient S3/DB/network errors."""
-    try:
-        processing.process_upload(upload_id)
-    except retry.CANDIDATES as exc:
-        if not retry.is_transient(exc):
-            raise  # bad data or a real bug: retrying would fail the same way
+        Shared by every upload job, so they all follow the same retry policy.
+        """
+        try:
+            job(upload_id)
+        except retry.CANDIDATES as exc:
+            if not retry.is_transient(exc):
+                raise  # bad data or a real bug: retrying would fail the same way
+            self._retry_later(upload_id, exc)
+
+    def _retry_later(self, upload_id: int, exc: Exception) -> NoReturn:
         countdown = get_exponential_backoff_interval(
             factor=BACKOFF_SECONDS,
             retries=self.request.retries,
@@ -94,6 +94,30 @@ def process_upload_task(self: UploadTask, upload_id: int) -> None:
         logger.warning("Upload %s: transient error, retrying: %s", upload_id, exc)
         # Once max_retries is reached, retry() re-raises `exc` and on_failure runs.
         raise self.retry(exc=exc, countdown=countdown) from exc
+
+
+@app.task(
+    bind=True,
+    base=UploadTask,
+    name="durango.uploads.process",
+    max_retries=get_queue_settings().max_retries,
+)
+def process_upload_task(self: UploadTask, upload_id: int) -> None:
+    """Profile an upload (table -> Parquet). Retries only transient errors."""
+    self.run_retrying(processing.process_upload, upload_id)
+
+
+# Image extraction plugs in here as a second task with the same base class, so it
+# gets the same retry policy and the same "mark FAILED when it finally gives up":
+#
+#     @app.task(bind=True, base=UploadTask, name="durango.uploads.extract_image",
+#               max_retries=get_queue_settings().max_retries)
+#     def extract_image_task(self: UploadTask, upload_id: int) -> None:
+#         self.run_retrying(images.extract_image, upload_id)
+#
+# Its own task (not more work inside durango.uploads.process) so it can get its own
+# queue, time limits and rate limit (vision API calls are slow and metered) without
+# holding up table jobs. See processing._process_image for how it gets queued.
 
 
 def enqueue_processing(upload_id: int) -> None:
