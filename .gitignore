@@ -219,3 +219,6 @@ __marimo__/
 
 # Storing user files locally
 uploads/
+
+# Claude Code agent worktrees (each is a full checkout on its own branch)
+.claude/worktrees/
