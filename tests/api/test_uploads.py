@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
-from sqlalchemy import event
+from sqlalchemy import event, update
 from sqlalchemy.orm import Session
 
 from durango.api import uploads
@@ -282,6 +282,35 @@ def test_complete_twice_is_409(
         client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code == 409
     )
     assert queued == [init["upload"]["id"]]  # queued once, not twice
+
+
+def test_concurrent_complete_queues_only_once(
+    client: TestClient,
+    user_id: int,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    queued: list[int],
+) -> None:
+    """Another `complete` wins between our status check and our transition: 409."""
+    init = init_upload(client, user_id)
+    browser_upload(init, CSV)
+    upload_id = init["upload"]["id"]
+    real_stat = storage.stat
+
+    def stat_then_lose_the_race(key: str) -> Any:
+        # The other request: its PENDING -> PROCESSING commits while we talk to S3
+        db.execute(
+            update(models.FileMetadata)
+            .where(models.FileMetadata.id == upload_id)
+            .values(status=models.DataStatus.PROCESSING)
+        )
+        db.commit()
+        return real_stat(key)
+
+    monkeypatch.setattr(storage, "stat", stat_then_lose_the_race)
+    resp = client.post(f"/api/uploads/{upload_id}/complete")
+    assert resp.status_code == 409
+    assert queued == []  # the winner queues the job, not us
 
 
 def test_size_mismatch_fails_and_deletes(client: TestClient, user_id: int) -> None:

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from durango.api.auth import CurrentUser
 from durango.api.deps import DbSession
@@ -52,6 +52,40 @@ def _reject(db: DbSession, upload: models.FileMetadata, message: str) -> NoRetur
     upload.error_message = message
     db.commit()  # saves the FAILED status + message before the error response
     raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=message)
+
+
+def _claim_for_processing(db: DbSession, upload: models.FileMetadata) -> None:
+    """Move the upload PENDING -> PROCESSING, or 409 if another request got there first.
+
+    Two `complete` calls at once (a double click, a client retry) can both pass the
+    status check above, and both would queue a job. So the transition is one atomic
+    compare-and-set: `UPDATE ... SET status = 'processing' WHERE id = :id AND status =
+    'pending'`. Postgres row-locks the row for the UPDATE; the second request waits,
+    re-checks the WHERE against the committed row, matches nothing and gets 409.
+
+    Why not `SELECT ... FOR UPDATE`: the lock would have to be taken before the S3
+    calls (stat + magic bytes) and held across that network I/O. The conditional
+    UPDATE holds the row lock only for the UPDATE itself, until the commit right after.
+    https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED
+    """
+    claimed = db.scalar(
+        update(models.FileMetadata)
+        .where(
+            models.FileMetadata.id == upload.id,
+            models.FileMetadata.status == models.DataStatus.PENDING,
+        )
+        .values(status=models.DataStatus.PROCESSING)
+        .returning(models.FileMetadata.id)
+        # we reload the row below instead of letting the ORM guess its new state
+        .execution_options(synchronize_session=False)
+    )
+    if claimed is None:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Upload is already being processed",
+        )
+    db.refresh(upload)
 
 
 @router.get("", response_model=list[DataUploadRead])
@@ -148,7 +182,7 @@ def complete_upload(
     if not formats.stored_content_matches(fmt, upload.storage_key):
         _reject(db, upload, f"This file's contents are not a valid {fmt.label} file")
 
-    upload.status = models.DataStatus.PROCESSING
+    _claim_for_processing(db, upload)
     db.commit()  # commit BEFORE queueing, so the worker sees PROCESSING
     try:
         enqueue_processing(upload.id)
