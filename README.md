@@ -93,6 +93,8 @@ In a second terminal, start the worker that processes uploads:
 make worker                      # Celery worker, takes jobs from Redis
 ```
 
+The worker consumes two queues: `celery` (tables → Parquet) and `images` (AI extraction, with its own time limits and a rate limit). In production, run one worker per queue so slow AI calls never hold up table jobs.
+
 On start, the worker installs the DuckDB extensions it needs (`httpfs`, `excel`) into `~/.duckdb/extensions`, so jobs never download anything mid-run. Production images should pre-install them at build time (`uv run python -c "from durango.upload.processing import install_duckdb_extensions as i; i()"`) so workers run without internet access.
 
 In a third terminal:
@@ -120,7 +122,7 @@ To enable it:
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
-then set `AI_EXTRACTION_ENABLED=true` in `.env` (see `.env.example` for `AI_MODEL` and `AI_EFFORT`) and restart the API.
+then set `AI_EXTRACTION_ENABLED=true` in `.env` (see `.env.example` for `AI_MODEL` and `AI_EFFORT`) and restart the API and the worker (the extraction job runs on the worker's `images` queue).
 
 ## Development
 
