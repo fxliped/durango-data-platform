@@ -31,9 +31,9 @@ BROKEN_CSV = b"name,count\n\xff\xfe\xfd,1\n"  # invalid UTF-8: DuckDB can't pars
 @pytest.fixture(autouse=True)
 def real_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """A fresh bucket on the real S3 server for each test."""
-    # Run the job explicitly in each test (like a queue worker would), not as a
-    # BackgroundTask: in tests all sessions share one rolled-back connection.
-    monkeypatch.setattr(uploads, "process_upload", lambda upload_id: None)
+    # Don't queue the job (no Redis needed): each test runs it explicitly, like the
+    # worker would. In tests all sessions share one rolled-back connection.
+    monkeypatch.setattr(uploads, "enqueue_processing", lambda upload_id: None)
     get_s3_settings.cache_clear()
     storage.get_s3_client.cache_clear()
     endpoint = get_s3_settings().endpoint_url

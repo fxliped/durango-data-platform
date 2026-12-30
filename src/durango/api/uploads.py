@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 
 from durango.api.auth import CurrentUser
@@ -20,7 +20,7 @@ from durango.db.schemas import (
     UploadInitResponse,
 )
 from durango.upload import analytics, formats, storage
-from durango.upload.processing import process_upload
+from durango.worker.tasks import QueueUnavailable, enqueue_processing
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
 
@@ -124,7 +124,7 @@ def init_upload(
 # what is this decorator, and why is this the right response model?
 @router.post("/{upload_id}/complete", response_model=DataUploadRead)
 def complete_upload(
-    upload_id: int, db: DbSession, user: CurrentUser, background: BackgroundTasks
+    upload_id: int, db: DbSession, user: CurrentUser
 ) -> models.FileMetadata:
     """Step 3: client says the upload is complete, so we verify with S3."""
     upload = _get_upload(db, upload_id, user, uploader_only=True)
@@ -149,9 +149,18 @@ def complete_upload(
         _reject(db, upload, f"This file's contents are not a valid {fmt.label} file")
 
     upload.status = models.DataStatus.PROCESSING
-    db.commit()
+    db.commit()  # commit BEFORE queueing, so the worker sees PROCESSING
+    try:
+        enqueue_processing(upload.id)
+    except QueueUnavailable:
+        # Put it back to PENDING so the client can simply call `complete` again
+        upload.status = models.DataStatus.PENDING
+        db.commit()
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Processing is unavailable right now. Try completing again shortly.",
+        ) from None
     db.refresh(upload)  # why do we now need the db.refresh?
-    background.add_task(process_upload, upload.id)
     return upload
 
 

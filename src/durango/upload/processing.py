@@ -10,6 +10,7 @@ from durango.db.database import SessionLocal
 from durango.upload import formats
 from durango.upload.formats import sql_str
 from durango.upload.storage import processed_key, s3_uri
+from durango.worker.retry import is_transient
 
 
 def _sql_ident(name: str) -> str:
@@ -98,6 +99,8 @@ def _process_table(upload: models.FileMetadata, fmt: formats.FileFormat) -> None
                 f"SELECT count(*), {null_counts} FROM {parquet}"
             ).fetchone()
     except duckdb.Error as err:
+        if is_transient(err):
+            raise  # S3 unreachable/overloaded, not bad data: the worker retries
         _fail(upload, str(err))
         return
 
