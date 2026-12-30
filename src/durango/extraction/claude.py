@@ -169,7 +169,10 @@ def extract(
                 # Opus 5.6 always thinks; effort sets how hard (default medium)
                 output_config={"effort": settings.effort},
                 # Structured outputs: the SDK sends the JSON Schema of this model
-                # and parses the reply into it
+                # and parses the reply into it. This is the SDK helper's typed
+                # argument, not the deprecated API field: the SDK (2.25) merges it
+                # into output_config.format on the wire, next to effort. Docs:
+                # claude-api skill, python/claude-api/tool-use.md "Structured Outputs"
                 output_format=ImageExtraction,
                 betas=[FALLBACK_BETA],
                 fallbacks="default",
