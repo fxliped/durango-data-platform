@@ -8,6 +8,7 @@ from durango.config import get_s3_settings
 from durango.db import models
 from durango.db.database import SessionLocal
 from durango.upload.storage import processed_key, s3_uri
+from durango.worker.retry import is_transient
 
 TABULAR_TYPES = {"text/csv", "text/tab-separated-values"}
 
@@ -77,6 +78,8 @@ def process_upload(upload_id: int) -> None:
                     f"SELECT count(*), {null_counts} FROM {parquet}"
                 ).fetchone()
         except duckdb.Error as err:
+            if is_transient(err):
+                raise  # S3 unreachable/overloaded, not bad data: the worker retries
             upload.status = models.DataStatus.FAILED
             upload.error_message = str(err)[:1000]
             db.commit()

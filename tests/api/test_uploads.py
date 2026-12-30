@@ -6,12 +6,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from moto import mock_aws
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from durango.api import uploads
 from durango.config import get_s3_settings
 from durango.db import models
 from durango.upload import storage
+from durango.worker.tasks import QueueUnavailable
 
 BUCKET = "test-bucket"
 CSV = b"city,population\nDurango,616000\nTorreon,720000\n"
@@ -30,12 +32,19 @@ def fake_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     )  # empty -> boto3 uses AWS, which moto fakes
     get_s3_settings.cache_clear()
     storage.get_s3_client.cache_clear()
-    monkeypatch.setattr(uploads, "process_upload", lambda upload_id: None)
     with mock_aws():
         storage.get_s3_client().create_bucket(Bucket=BUCKET)
         yield
     get_s3_settings.cache_clear()
     storage.get_s3_client.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def queued(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Stand-in for the job queue: records the upload IDs sent to the worker."""
+    jobs: list[int] = []
+    monkeypatch.setattr(uploads, "enqueue_processing", jobs.append)
+    return jobs
 
 
 def init_upload(
@@ -165,11 +174,14 @@ def test_uploads_need_sign_in(client: TestClient) -> None:
 
 
 # ---- complete ----
-def test_complete_before_upload_is_409(client: TestClient, user_id: int) -> None:
+def test_complete_before_upload_is_409(
+    client: TestClient, user_id: int, queued: list[int]
+) -> None:
     init = init_upload(client, user_id)
     assert (
         client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code == 409
     )
+    assert queued == []
 
 
 def test_complete_after_upload(client: TestClient, user_id: int) -> None:
@@ -180,11 +192,65 @@ def test_complete_after_upload(client: TestClient, user_id: int) -> None:
     assert resp.json()["status"] == "processing"
 
 
-def test_complete_twice_is_409(client: TestClient, user_id: int) -> None:
+def test_complete_queues_the_job_once_after_commit(
+    client: TestClient, user_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker loads the row itself, so the job must be queued after the commit."""
+    order: list[str] = []
+    monkeypatch.setattr(
+        uploads,
+        "enqueue_processing",
+        lambda upload_id: order.append(f"queue {upload_id}"),
+    )
+
+    def committed(session: Session) -> None:
+        order.append("commit")
+
+    event.listen(Session, "after_commit", committed)
+    try:
+        init = init_upload(client, user_id)
+        browser_upload(init, CSV)
+        order.clear()
+        assert (
+            client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code
+            == 200
+        )
+    finally:
+        event.remove(Session, "after_commit", committed)
+    assert order == ["commit", f"queue {init['upload']['id']}"]
+
+
+def test_complete_when_queue_is_down_is_503_and_can_be_retried(
+    client: TestClient, user_id: int, monkeypatch: pytest.MonkeyPatch, queued: list[int]
+) -> None:
+    init = init_upload(client, user_id)
+    browser_upload(init, CSV)
+    upload_id = init["upload"]["id"]
+
+    def queue_down(upload_id: int) -> None:
+        raise QueueUnavailable("Redis is down")
+
+    monkeypatch.setattr(uploads, "enqueue_processing", queue_down)
+    resp = client.post(f"/api/uploads/{upload_id}/complete")
+    assert resp.status_code == 503
+    # not stuck in "processing": the client can call complete again
+    assert client.get(f"/api/uploads/{upload_id}").json()["status"] == "pending"
+
+    monkeypatch.setattr(uploads, "enqueue_processing", queued.append)
+    resp = client.post(f"/api/uploads/{upload_id}/complete")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "processing"
+    assert queued == [upload_id]
+
+
+def test_complete_twice_is_409(
+    client: TestClient, user_id: int, queued: list[int]
+) -> None:
     init = completed_upload(client, user_id)
     assert (
         client.post(f"/api/uploads/{init['upload']['id']}/complete").status_code == 409
     )
+    assert queued == [init["upload"]["id"]]  # queued once, not twice
 
 
 def test_size_mismatch_fails_and_deletes(client: TestClient, user_id: int) -> None:

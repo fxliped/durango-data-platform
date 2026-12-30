@@ -28,6 +28,7 @@ from durango.config import get_auth_settings, settings
 from durango.db.database import get_db
 from durango.main import app
 from durango.upload import processing
+from durango.worker import tasks
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_DB = f"{settings.db}_test"
@@ -66,7 +67,9 @@ def session_factory(
     with engine.connect() as conn:
         outer = conn.begin()
         factory = sessionmaker(bind=conn, join_transaction_mode="create_savepoint")
-        monkeypatch.setattr(processing, "SessionLocal", factory)  # background jobs too
+        # background jobs open their own sessions: give them this connection too
+        monkeypatch.setattr(processing, "SessionLocal", factory)
+        monkeypatch.setattr(tasks, "SessionLocal", factory)
         yield factory
         outer.rollback()
 

@@ -73,6 +73,28 @@ class AuthSettings(BaseSettings):
     audience: str = "durango-api"
 
 
+class QueueSettings(BaseSettings):
+    """The job queue: Celery workers take background jobs from a Redis broker."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_PATH, env_prefix="CELERY_", extra="ignore"
+    )
+
+    # where jobs wait until a worker picks them up (Redis database 0)
+    broker_url: str = "redis://localhost:6379/0"
+    # a job running longer than this gets SoftTimeLimitExceeded (it can clean up)...
+    soft_time_limit_seconds: int = 10 * 60
+    # ...and past this the worker process is killed (for jobs stuck in C code)
+    time_limit_seconds: int = 12 * 60
+    # how many times a job is retried after a transient error (S3/DB/network)
+    max_retries: int = 5
+
+
+@lru_cache
+def get_queue_settings() -> QueueSettings:
+    return QueueSettings()
+
+
 @lru_cache
 def get_auth_settings() -> AuthSettings:
     return AuthSettings()
