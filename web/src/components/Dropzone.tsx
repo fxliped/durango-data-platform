@@ -4,7 +4,12 @@ import { useRef, useState, type DragEvent } from "react";
 
 import { uploadFile } from "../api/upload";
 
-const ACCEPT = ".csv,.tsv,.png,.jpg,.jpeg,.webp";
+// Keep in sync with src/durango/upload/formats.py (the API rejects anything else).
+// ".gz" too: some browsers' file pickers only match the last suffix of ".csv.gz".
+const ACCEPT = [
+  ".csv", ".tsv", ".csv.gz", ".tsv.gz", ".gz", ".xlsx", ".json", ".ndjson", ".jsonl", ".parquet",
+  ".png", ".jpg", ".jpeg", ".webp",
+].join(",");
 const MAX_BYTES = 250 * 1024 * 1024;
 
 interface Job {
@@ -65,7 +70,7 @@ export function Dropzone({ workspaceId }: { workspaceId?: number }) {
         <Upload size={20} strokeWidth={1.75} />
         <div>
           <p className="dropzone-title">Drop files to upload, or click to browse</p>
-          <p className="muted small">CSV, TSV, PNG, JPG, or WEBP · up to 250 MB</p>
+          <p className="muted small">CSV, TSV, Excel, JSON, Parquet (or .csv.gz), PNG, JPG, WEBP · up to 250 MB</p>
         </div>
         <input
           ref={input}

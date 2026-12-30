@@ -97,6 +97,16 @@ def test_init_keeps_custom_title_and_description(
         ("data.TSV", "text/tab-separated-values"),
         ("photo.jpg", "image/jpeg"),
         ("map.png", "image/png"),
+        (
+            "report.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        ("sites.json", "application/json"),
+        ("events.ndjson", "application/x-ndjson"),
+        ("events.JSONL", "application/x-ndjson"),
+        ("table.parquet", "application/vnd.apache.parquet"),
+        ("cities.csv.gz", "application/gzip"),
+        ("camps.tsv.GZ", "application/gzip"),
     ],
 )
 def test_init_detects_type_from_extension(
@@ -106,12 +116,33 @@ def test_init_detects_type_from_extension(
     assert init["presigned"]["fields"]["Content-Type"] == content_type
 
 
-def test_init_rejects_unsupported_type(client: TestClient, user_id: int) -> None:
+@pytest.mark.parametrize(
+    ("filename", "title", "key_suffix"),
+    [
+        ("cities.csv.gz", "cities", ".csv.gz"),
+        ("2024.q4.camps.TSV.gz", "2024.q4.camps", ".tsv.gz"),
+        ("report.v2.xlsx", "report.v2", ".xlsx"),
+    ],
+)
+def test_init_keeps_the_whole_double_suffix(
+    client: TestClient, user_id: int, filename: str, title: str, key_suffix: str
+) -> None:
+    init = init_upload(client, user_id, filename=filename)
+    assert init["upload"]["title"] == title
+    # processing reads the format from this suffix, so ".gz" alone isn't enough
+    assert init["presigned"]["fields"]["key"].endswith(key_suffix)
+
+
+@pytest.mark.parametrize("filename", ["virus.exe", "archive.gz", "old.xls", "csv"])
+def test_init_rejects_unsupported_type(
+    client: TestClient, user_id: int, filename: str
+) -> None:
     resp = client.post(
         "/api/uploads",
-        json={"filename": "virus.exe", "size_bytes": 10},
+        json={"filename": filename, "size_bytes": 10},
     )
     assert resp.status_code == 415
+    assert ".csv.gz" in resp.json()["detail"]  # tells the user what is allowed
 
 
 def test_init_rejects_over_250_mb(client: TestClient, user_id: int) -> None:

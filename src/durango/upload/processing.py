@@ -76,6 +76,9 @@ def _process_table(upload: models.FileMetadata, fmt: formats.FileFormat) -> None
     out_key = processed_key(upload.user_id, upload.id)
     try:
         with connect_duckdb() as con:
+            for ext in fmt.extensions:
+                con.install_extension(ext)
+                con.load_extension(ext)
             # Raw file -> Parquet in one streaming pass inside DuckDB; the format
             # only changes the reader. FORMAT/COMPRESSION choose the output file type
             # and its codec (zstd: small files that are still fast to read).
