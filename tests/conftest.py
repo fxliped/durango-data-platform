@@ -7,12 +7,15 @@
   at that key instead of the real identity provider, so no Keycloak is needed.
 """
 
+import os
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import jwt
 import pytest
 from alembic import command
@@ -24,11 +27,11 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from durango.api import auth
-from durango.config import get_auth_settings, settings
+from durango.config import get_auth_settings, get_s3_settings, settings
 from durango.db.database import get_db
 from durango.extraction import pipeline
 from durango.main import app
-from durango.upload import processing
+from durango.upload import processing, storage
 from durango.worker import tasks
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -156,3 +159,34 @@ def user_id(client: TestClient) -> int:
     resp = client.get("/api/me")
     assert resp.status_code == 200, resp.text
     return int(resp.json()["id"])
+
+
+@pytest.fixture
+def real_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A fresh bucket on the real S3 server (RustFS) for one test, deleted after.
+
+    For tests where DuckDB reads/writes S3 over HTTP itself, which moto can't fake.
+    Skipped locally if the server is down; in CI (CI=true) that's a failure.
+    """
+    get_s3_settings.cache_clear()
+    storage.get_s3_client.cache_clear()
+    endpoint = get_s3_settings().endpoint_url
+    try:
+        httpx.get(f"{endpoint}/health", timeout=2)
+    except httpx.HTTPError, TypeError:
+        if os.environ.get("CI"):
+            raise
+        pytest.skip("S3 server not running (docker compose up -d)")
+
+    bucket = f"test-{uuid.uuid4().hex[:12]}"
+    monkeypatch.setenv("S3_BUCKET", bucket)
+    get_s3_settings.cache_clear()
+    storage.get_s3_client.cache_clear()
+    s3 = storage.get_s3_client()
+    s3.create_bucket(Bucket=bucket)
+    yield
+    for obj in s3.list_objects_v2(Bucket=bucket).get("Contents", []):
+        s3.delete_object(Bucket=bucket, Key=obj["Key"])
+    s3.delete_bucket(Bucket=bucket)
+    get_s3_settings.cache_clear()
+    storage.get_s3_client.cache_clear()

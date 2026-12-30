@@ -6,10 +6,7 @@ in CI (where CI=true) a missing S3 is a failure, not a skip.
 
 import gzip
 import io
-import os
-import uuid
 import zipfile
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +17,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from durango.api import uploads
-from durango.config import get_s3_settings
 from durango.extraction import pipeline
 from durango.upload import processing, storage
 from durango.worker import tasks
@@ -37,34 +33,16 @@ def duckdb_extensions() -> None:
 
 
 @pytest.fixture(autouse=True)
-def real_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """A fresh bucket on the real S3 server for each test."""
-    # Don't queue the job (no Redis needed): each test runs it explicitly, like the
-    # worker would. In tests all sessions share one rolled-back connection.
-    monkeypatch.setattr(uploads, "enqueue_processing", lambda upload_id: None)
-    monkeypatch.setattr(tasks, "enqueue_image_extraction", lambda upload_id: None)
-    get_s3_settings.cache_clear()
-    storage.get_s3_client.cache_clear()
-    endpoint = get_s3_settings().endpoint_url
-    try:
-        httpx.get(f"{endpoint}/health", timeout=2)
-    except httpx.HTTPError, TypeError:
-        if os.environ.get("CI"):
-            raise
-        pytest.skip("S3 server not running (docker compose up -d)")
+def pipeline_s3(real_s3: None, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Every test here runs against real S3 (the shared `real_s3` bucket).
 
-    bucket = f"test-{uuid.uuid4().hex[:12]}"
-    monkeypatch.setenv("S3_BUCKET", bucket)
-    get_s3_settings.cache_clear()
-    storage.get_s3_client.cache_clear()
-    s3 = storage.get_s3_client()
-    s3.create_bucket(Bucket=bucket)
-    yield
-    for obj in s3.list_objects_v2(Bucket=bucket).get("Contents", []):
-        s3.delete_object(Bucket=bucket, Key=obj["Key"])
-    s3.delete_bucket(Bucket=bucket)
-    get_s3_settings.cache_clear()
-    storage.get_s3_client.cache_clear()
+    Don't queue jobs (no Redis needed): each test runs them explicitly, like the
+    worker would. Returns the image uploads handed to the image job.
+    """
+    monkeypatch.setattr(uploads, "enqueue_processing", lambda upload_id: None)
+    image_jobs: list[int] = []
+    monkeypatch.setattr(tasks, "enqueue_image_extraction", image_jobs.append)
+    return image_jobs
 
 
 def upload(
@@ -126,10 +104,13 @@ def test_tsv_is_detected(client: TestClient, user_id: int) -> None:
     assert [c["name"] for c in detail["columns"]] == ["camp", "families"]
 
 
-def test_image_goes_through_the_image_job(client: TestClient, user_id: int) -> None:
+def test_image_goes_through_the_image_job(
+    client: TestClient, user_id: int, pipeline_s3: list[int]
+) -> None:
     """AI extraction off (the default): the image job just marks it READY."""
     detail = upload(client, user_id, "map.png", b"\x89PNG\r\n\x1a\nfake", "image/png")
-    assert detail["status"] == "processing"  # handed to the image job
+    assert detail["status"] == "processing"
+    assert pipeline_s3 == [detail["id"]]
     pipeline.extract_image(detail["id"])  # what the images-queue worker runs
     detail = client.get(f"/api/uploads/{detail['id']}").json()
     assert detail["status"] == "ready"
