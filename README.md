@@ -28,6 +28,7 @@ Durango is the open-source data platform for teams to upload their data and get 
 | Data preview and download | ✅ Done |
 | Workspaces with roles (owner / editor / viewer), per-user access on every route | ✅ Done |
 | Web app: homepage, datasets, workspaces (dark UI) | ✅ Done |
+| AI extraction from photos: description, tags, and tables, checked by a person (Claude, off by default) | 🚧 Scaffolded |
 | Invite members and share workspaces | 🚧 Next |
 | Query datasets (filter / group / aggregate over Parquet) | 📋 Planned |
 | Track changes across versions of a dataset | 📋 Planned |
@@ -93,6 +94,22 @@ npm run dev                      # web app → http://localhost:5173
 
 Email sign-up works out of the box. For Google or GitHub sign-in, create OAuth apps and put their client IDs and secrets in `.env` (redirect URI: `http://localhost:8080/realms/durango/broker/<google|github>/endpoint`).
 
+## AI extraction from images
+
+Durango can read photos of paper forms, tally sheets and whiteboards with Claude: it writes a short description and tags (e.g. "flooded road"), and if the image holds a table, it transcribes it into a dataset.
+
+- **Off by default.** Nothing is sent anywhere unless you set `AI_EXTRACTION_ENABLED=true`.
+- **Images leave your infrastructure.** When it's on, each uploaded image is sent to Anthropic's API. Field data can identify people (names, IDs, locations of vulnerable families), so decide with your data-protection lead before turning it on, and tell the people whose data you collect. The default model, `claude-opus-5-6`, requires your Anthropic organization to keep 30-day data retention; if your organization uses zero data retention, set `AI_MODEL=claude-opus-5-5`.
+- **Every table needs human review.** A table read from an image lands as *Needs review*: someone with edit rights compares it with the image, fixes cells (the ones the AI was unsure about are highlighted), and approves it. Until then it isn't used as data. Images without a table only get a description and go straight to *Ready*.
+
+To enable it:
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+then set `AI_EXTRACTION_ENABLED=true` in `.env` (see `.env.example` for `AI_MODEL` and `AI_EFFORT`) and restart the API.
+
 ## Development
 
 ### Project structure
@@ -104,6 +121,7 @@ src/durango/
 ├── api/             # routes: auth (token check), users, workspaces, uploads
 ├── db/              # engine, models, schemas
 ├── upload/          # S3 storage, DuckDB processing, previews
+├── extraction/      # AI extraction from images (Claude) + review data
 └── migrations/      # Alembic
 web/                 # React app
 infra/keycloak/      # Keycloak realm (imported on first start)
