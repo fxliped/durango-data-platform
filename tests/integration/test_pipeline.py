@@ -28,6 +28,12 @@ pytestmark = pytest.mark.integration
 BROKEN_CSV = b"name,count\n\xff\xfe\xfd,1\n"  # invalid UTF-8: DuckDB can't parse it
 
 
+@pytest.fixture(scope="module", autouse=True)
+def duckdb_extensions() -> None:
+    """What the worker does at start. Downloads only if not on disk yet (fresh CI)."""
+    processing.install_duckdb_extensions()
+
+
 @pytest.fixture(autouse=True)
 def real_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """A fresh bucket on the real S3 server for each test."""

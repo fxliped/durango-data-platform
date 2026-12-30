@@ -17,11 +17,25 @@ def _sql_ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def connect_duckdb() -> duckdb.DuckDBPyConnection:
+def install_duckdb_extensions() -> None:
+    """Download the DuckDB extensions processing needs, once per worker start.
 
+    INSTALL fetches from extensions.duckdb.org; it's a no-op when the extension is
+    already on disk (~/.duckdb/extensions). Doing it here, not mid-job, means a job
+    never needs internet access. Production images should run this at build time,
+    so workers start offline too. https://duckdb.org/docs/stable/extensions/overview
+    """
+    with duckdb.connect() as con:
+        for ext in formats.DUCKDB_EXTENSIONS:
+            con.install_extension(ext)
+
+
+def connect_duckdb() -> duckdb.DuckDBPyConnection:
+    """A connection with S3 access. Only LOADs extensions (from disk); never downloads."""
     s = get_s3_settings()
-    con = duckdb.connect()
-    con.execute("INSTALL httpfs; LOAD httpfs;")
+    # No silent downloads: a missing extension is an error, not a network call
+    con = duckdb.connect(config={"autoinstall_known_extensions": False})
+    con.load_extension("httpfs")
     options = [
         "TYPE s3",
         # how does this "f"" syntax work for this?
@@ -77,8 +91,7 @@ def _process_table(upload: models.FileMetadata, fmt: formats.FileFormat) -> None
     out_key = processed_key(upload.user_id, upload.id)
     try:
         with connect_duckdb() as con:
-            for ext in fmt.extensions:
-                con.install_extension(ext)
+            for ext in fmt.extensions:  # installed at worker start, loaded per job
                 con.load_extension(ext)
             # Raw file -> Parquet in one streaming pass inside DuckDB; the format
             # only changes the reader. FORMAT/COMPRESSION choose the output file type

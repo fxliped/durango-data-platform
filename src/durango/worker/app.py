@@ -9,10 +9,11 @@ Run a worker: `make worker`. Docs: https://docs.celeryq.dev/en/stable/userguide/
 from typing import Any
 
 from celery import Celery
-from celery.signals import worker_process_init
+from celery.signals import worker_init, worker_process_init
 
 from durango.config import get_queue_settings
 from durango.db.database import engine
+from durango.upload.processing import install_duckdb_extensions
 
 queue = get_queue_settings()
 
@@ -59,6 +60,15 @@ app.conf.update(
     timezone="UTC",
     enable_utc=True,
 )
+
+
+@worker_init.connect
+def _install_duckdb_extensions(**_: Any) -> None:
+    """Once per worker start, in the parent process (children share the files on disk).
+
+    So no job downloads an extension mid-run. Already installed = no network needed.
+    """
+    install_duckdb_extensions()
 
 
 @worker_process_init.connect

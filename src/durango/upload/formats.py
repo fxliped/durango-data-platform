@@ -130,6 +130,12 @@ FORMATS: tuple[FileFormat, ...] = (
     ),
 )
 
+# Every DuckDB extension processing can need: httpfs (S3) + each reader's own.
+# Installed once when a worker starts (see processing.install_duckdb_extensions).
+DUCKDB_EXTENSIONS: tuple[str, ...] = tuple(
+    dict.fromkeys(("httpfs", *(ext for fmt in FORMATS for ext in fmt.extensions)))
+)
+
 BY_SUFFIX = {suffix: fmt for fmt in FORMATS for suffix in fmt.suffixes}
 # Longest first, so "x.csv.gz" matches ".csv.gz" before a shorter suffix could
 _SUFFIXES_LONGEST_FIRST = sorted(BY_SUFFIX, key=len, reverse=True)

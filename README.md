@@ -92,6 +92,8 @@ In a second terminal, start the worker that processes uploads:
 make worker                      # Celery worker, takes jobs from Redis
 ```
 
+On start, the worker installs the DuckDB extensions it needs (`httpfs`, `excel`) into `~/.duckdb/extensions`, so jobs never download anything mid-run. Production images should pre-install them at build time (`uv run python -c "from durango.upload.processing import install_duckdb_extensions as i; i()"`) so workers run without internet access.
+
 In a third terminal:
 
 ```bash

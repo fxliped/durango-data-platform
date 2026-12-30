@@ -2,6 +2,7 @@
 in-process (retries included) the way a worker would."""
 
 from collections.abc import Callable
+from typing import Self
 
 import duckdb
 import pytest
@@ -18,8 +19,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from durango.db import models
-from durango.upload import processing
-from durango.worker import retry, tasks
+from durango.upload import formats, processing
+from durango.worker import app, retry, tasks
 
 
 def s3_error(code: str, status: int) -> ClientError:
@@ -200,3 +201,25 @@ def test_enqueue_when_broker_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tasks.process_upload_task, "apply_async", broker_down)
     with pytest.raises(tasks.QueueUnavailable):
         tasks.enqueue_processing(42)
+
+
+def test_worker_start_installs_every_duckdb_extension(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Jobs only LOAD extensions, so the worker must INSTALL all of them up front."""
+    installed: list[str] = []
+
+    class FakeConnection:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+        def install_extension(self, name: str) -> None:
+            installed.append(name)
+
+    monkeypatch.setattr(processing.duckdb, "connect", FakeConnection)
+    app._install_duckdb_extensions()
+    needed = {"httpfs"} | {ext for fmt in formats.FORMATS for ext in fmt.extensions}
+    assert set(installed) == needed
