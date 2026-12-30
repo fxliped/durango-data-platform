@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from durango.db import models
+from durango.extraction import pipeline
 from durango.upload import formats, processing
 from durango.worker import app, retry, tasks
 
@@ -223,3 +224,49 @@ def test_worker_start_installs_every_duckdb_extension(
     app._install_duckdb_extensions()
     needed = {"httpfs"} | {ext for fmt in formats.FORMATS for ext in fmt.extensions}
     assert set(installed) == needed
+
+
+# ---- the image task ----
+def test_image_task_retries_ai_errors_then_gives_up_with_ai_message(
+    monkeypatch: pytest.MonkeyPatch, db: Session, upload: models.FileMetadata
+) -> None:
+    errors = [pipeline.ExtractionRetryableError("overloaded") for _ in range(10)]
+    run, calls = failing(*errors)
+    monkeypatch.setattr(pipeline, "extract_image", run)
+    assert tasks.extract_image_task.apply(args=(upload.id,)).failed()
+    assert len(calls) == tasks.extract_image_task.max_retries + 1
+    db.refresh(upload)
+    assert upload.status == models.DataStatus.FAILED
+    assert upload.error_message == tasks.AI_UNAVAILABLE_MESSAGE
+
+
+def test_image_task_bug_is_not_blamed_on_the_ai(
+    monkeypatch: pytest.MonkeyPatch, db: Session, upload: models.FileMetadata
+) -> None:
+    run, calls = failing(KeyError("bug"))
+    monkeypatch.setattr(pipeline, "extract_image", run)
+    assert tasks.extract_image_task.apply(args=(upload.id,)).failed()
+    assert calls == [upload.id]
+    db.refresh(upload)
+    assert upload.error_message == tasks.FAILED_MESSAGE
+
+
+def test_image_task_goes_to_the_images_queue() -> None:
+    route = app.app.amqp.router.route({}, tasks.extract_image_task.name)
+    assert route["queue"].name == app.IMAGES_QUEUE
+
+
+def test_enqueue_image_extraction(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[int, ...]] = []
+    monkeypatch.setattr(
+        tasks.extract_image_task, "apply_async", lambda args: sent.append(args)
+    )
+    tasks.enqueue_image_extraction(7)
+    assert sent == [(7,)]
+
+    def broker_down(args: tuple[int, ...]) -> None:
+        raise BrokerError("Error 61 connecting to localhost:6379")
+
+    monkeypatch.setattr(tasks.extract_image_task, "apply_async", broker_down)
+    with pytest.raises(tasks.QueueUnavailable):
+        tasks.enqueue_image_extraction(7)

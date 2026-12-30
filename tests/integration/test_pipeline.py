@@ -21,7 +21,9 @@ from fastapi.testclient import TestClient
 
 from durango.api import uploads
 from durango.config import get_s3_settings
+from durango.extraction import pipeline
 from durango.upload import processing, storage
+from durango.worker import tasks
 
 pytestmark = pytest.mark.integration
 
@@ -40,6 +42,7 @@ def real_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     # Don't queue the job (no Redis needed): each test runs it explicitly, like the
     # worker would. In tests all sessions share one rolled-back connection.
     monkeypatch.setattr(uploads, "enqueue_processing", lambda upload_id: None)
+    monkeypatch.setattr(tasks, "enqueue_image_extraction", lambda upload_id: None)
     get_s3_settings.cache_clear()
     storage.get_s3_client.cache_clear()
     endpoint = get_s3_settings().endpoint_url
@@ -123,8 +126,12 @@ def test_tsv_is_detected(client: TestClient, user_id: int) -> None:
     assert [c["name"] for c in detail["columns"]] == ["camp", "families"]
 
 
-def test_image_is_ready_without_profiling(client: TestClient, user_id: int) -> None:
+def test_image_goes_through_the_image_job(client: TestClient, user_id: int) -> None:
+    """AI extraction off (the default): the image job just marks it READY."""
     detail = upload(client, user_id, "map.png", b"\x89PNG\r\n\x1a\nfake", "image/png")
+    assert detail["status"] == "processing"  # handed to the image job
+    pipeline.extract_image(detail["id"])  # what the images-queue worker runs
+    detail = client.get(f"/api/uploads/{detail['id']}").json()
     assert detail["status"] == "ready"
     assert detail["columns"] == []
 

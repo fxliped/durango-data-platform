@@ -17,8 +17,15 @@ from botocore.exceptions import (
 from botocore.exceptions import ConnectionError as BotoConnectionError
 from sqlalchemy.exc import OperationalError as DbOperationalError
 
+
+class TransientError(Exception):
+    """Raised by our own code for "temporary, run the job again later" (e.g. the AI
+    service is overloaded, the queue is briefly down). Always retried."""
+
+
 # The exception types that *might* be transient; `is_transient` decides per error.
 CANDIDATES: tuple[type[Exception], ...] = (
+    TransientError,
     BotoCoreError,
     ClientError,
     DbOperationalError,
@@ -48,6 +55,9 @@ def _is_retryable_status(status: int | None) -> bool:
 def is_transient(exc: BaseException) -> bool:
     """True if retrying the same job later could succeed."""
     match exc:
+        # our own code already decided (AI rate limit/overload, queue down, ...)
+        case TransientError():
+            return True
         # network trouble talking to S3 (boto3)
         case BotoConnectionError() | ReadTimeoutError() | ConnectionClosedError():
             return True

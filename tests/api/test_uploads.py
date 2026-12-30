@@ -13,6 +13,7 @@ from durango.api import uploads
 from durango.config import get_s3_settings
 from durango.db import models
 from durango.upload import processing, storage
+from durango.worker import retry, tasks
 from durango.worker.tasks import QueueUnavailable
 
 BUCKET = "test-bucket"
@@ -439,12 +440,32 @@ def processing_row(db: Session, user_id: int, key: str) -> models.FileMetadata:
     return upload
 
 
-def test_image_goes_straight_to_ready(db: Session, user_id: int) -> None:
+def test_image_is_handed_to_the_image_job(
+    db: Session, user_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs: list[int] = []
+    monkeypatch.setattr(tasks, "enqueue_image_extraction", jobs.append)
     upload = processing_row(db, user_id, f"raw/{user_id}/abc.png")
     processing.process_upload(upload.id)
     db.refresh(upload)
-    assert upload.status == models.DataStatus.READY
-    assert upload.columns == []
+    # still PROCESSING: extract_image only runs on PROCESSING uploads
+    assert upload.status == models.DataStatus.PROCESSING
+    assert jobs == [upload.id]
+
+
+def test_image_job_queue_down_retries_processing(
+    db: Session, user_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def queue_down(upload_id: int) -> None:
+        raise QueueUnavailable("Redis is down")
+
+    monkeypatch.setattr(tasks, "enqueue_image_extraction", queue_down)
+    upload = processing_row(db, user_id, f"raw/{user_id}/abc.png")
+    with pytest.raises(QueueUnavailable) as err:
+        processing.process_upload(upload.id)
+    assert retry.is_transient(err.value)  # so the processing task retries
+    db.refresh(upload)
+    assert upload.status == models.DataStatus.PROCESSING
 
 
 def test_unknown_stored_format_fails(db: Session, user_id: int) -> None:

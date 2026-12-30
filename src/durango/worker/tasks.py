@@ -18,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from durango.config import get_queue_settings
 from durango.db import models
 from durango.db.database import SessionLocal
+from durango.extraction import pipeline
 from durango.upload import processing
 from durango.worker import retry
 from durango.worker.app import app
@@ -31,10 +32,14 @@ BACKOFF_MAX_SECONDS = 10 * 60
 
 FAILED_MESSAGE = "Processing failed because of a server problem. Please upload again."
 TIMEOUT_MESSAGE = "Processing took too long. Try a smaller file."
+AI_UNAVAILABLE_MESSAGE = "The AI service is busy or unreachable; try again later"
 
 
-class QueueUnavailable(Exception):
-    """The job couldn't be queued (Redis unreachable). Safe to try again later."""
+class QueueUnavailable(retry.TransientError):
+    """The job couldn't be queued (Redis unreachable). Safe to try again later.
+
+    The API turns it into a 503; inside a job it is retried like any TransientError.
+    """
 
 
 def mark_failed(upload_id: int, message: str) -> None:
@@ -55,6 +60,9 @@ def mark_failed(upload_id: int, message: str) -> None:
 class UploadTask(Task):  # type: ignore[type-arg]
     """Base for jobs whose first argument is an upload ID."""
 
+    # What the user sees when transient errors outlast every retry
+    retries_exhausted_message = FAILED_MESSAGE
+
     def on_failure(
         self,
         exc: Exception,
@@ -65,15 +73,16 @@ class UploadTask(Task):  # type: ignore[type-arg]
     ) -> None:
         # Called once the job has finally failed (not on each retry), for any error:
         # bad data, a bug, retries used up, or the soft time limit.
-        message = (
-            TIMEOUT_MESSAGE
-            if isinstance(exc, SoftTimeLimitExceeded)
-            else FAILED_MESSAGE
-        )
+        if isinstance(exc, SoftTimeLimitExceeded):
+            message = TIMEOUT_MESSAGE
+        elif retry.is_transient(exc):
+            message = self.retries_exhausted_message
+        else:
+            message = FAILED_MESSAGE
         mark_failed(args[0], message)
 
     def run_retrying(self, job: Callable[[int], None], upload_id: int) -> None:
-        """Run `job(upload_id)`; retry only transient S3/DB/network errors, with backoff.
+        """Run `job(upload_id)`; retry only transient errors (`retry.is_transient`).
 
         Shared by every upload job, so they all follow the same retry policy.
         """
@@ -107,17 +116,30 @@ def process_upload_task(self: UploadTask, upload_id: int) -> None:
     self.run_retrying(processing.process_upload, upload_id)
 
 
-# Image extraction plugs in here as a second task with the same base class, so it
-# gets the same retry policy and the same "mark FAILED when it finally gives up":
-#
-#     @app.task(bind=True, base=UploadTask, name="durango.uploads.extract_image",
-#               max_retries=get_queue_settings().max_retries)
-#     def extract_image_task(self: UploadTask, upload_id: int) -> None:
-#         self.run_retrying(images.extract_image, upload_id)
-#
-# Its own task (not more work inside durango.uploads.process) so it can get its own
-# queue, time limits and rate limit (vision API calls are slow and metered) without
-# holding up table jobs. See processing._process_image for how it gets queued.
+class ImageTask(UploadTask):
+    """Image jobs: same retry policy; when retries run out it's the AI service's
+    fault (rate limit, overload, outage) in nearly every case, so say that."""
+
+    retries_exhausted_message = AI_UNAVAILABLE_MESSAGE
+
+
+queue_settings = get_queue_settings()
+
+
+@app.task(
+    bind=True,
+    base=ImageTask,
+    name="durango.uploads.extract_image",
+    max_retries=queue_settings.max_retries,
+    # One Claude call (streamed, with thinking) plus a small Parquet write
+    soft_time_limit=queue_settings.image_soft_time_limit_seconds,
+    time_limit=queue_settings.image_time_limit_seconds,
+    # Per worker process: keeps a burst of photo uploads under the API rate limit
+    rate_limit=queue_settings.image_rate_limit,
+)
+def extract_image_task(self: ImageTask, upload_id: int) -> None:
+    """Read an image with Claude: description, tags and any table (-> Parquet)."""
+    self.run_retrying(pipeline.extract_image, upload_id)
 
 
 def enqueue_processing(upload_id: int) -> None:
@@ -128,5 +150,17 @@ def enqueue_processing(upload_id: int) -> None:
     """
     try:
         process_upload_task.apply_async(args=(upload_id,))
+    except BrokerError as err:
+        raise QueueUnavailable("The job queue is unavailable") from err
+
+
+def enqueue_image_extraction(upload_id: int) -> None:
+    """Queue AI extraction for an image upload that is PROCESSING (committed).
+
+    Raises QueueUnavailable if Redis can't be reached.
+    """
+    try:
+        # routed to the "images" queue by app.conf.task_routes
+        extract_image_task.apply_async(args=(upload_id,))
     except BrokerError as err:
         raise QueueUnavailable("The job queue is unavailable") from err

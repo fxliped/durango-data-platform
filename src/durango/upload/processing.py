@@ -78,18 +78,16 @@ def _fail(upload: models.FileMetadata, message: str) -> None:
 
 
 def _process_image(upload: models.FileMetadata) -> None:
-    """Seam for image extraction (vision -> a table, then profiled like any table).
+    """Hand the image to its own job (`durango.uploads.extract_image`, images queue).
 
-    Until then an image is stored as-is: READY to download, with no rows or columns.
-
-    The image branch replaces this body: leave the upload PROCESSING and queue the
-    `durango.uploads.extract_image` task (pattern in durango.worker.tasks) through an
-    `enqueue_image_extraction(upload_id)` in tasks.py, imported here inside the
-    function (tasks imports this module). That task writes the extracted rows to
-    `processed_key(...)` as Parquet, records columns/row_count, and sets READY;
-    its UploadTask base marks the upload FAILED if it gives up.
+    The upload stays PROCESSING: the extraction job only runs on PROCESSING uploads,
+    and it ends in READY, NEEDS_REVIEW or FAILED. If the queue is down this raises
+    QueueUnavailable (a TransientError), so this processing job is retried.
     """
-    upload.status = models.DataStatus.READY
+    # Imported here: durango.worker.tasks imports this module
+    from durango.worker.tasks import enqueue_image_extraction
+
+    enqueue_image_extraction(upload.id)
 
 
 def _process_table(upload: models.FileMetadata, fmt: formats.FileFormat) -> None:

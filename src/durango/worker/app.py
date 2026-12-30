@@ -17,6 +17,10 @@ from durango.upload.processing import install_duckdb_extensions
 
 queue = get_queue_settings()
 
+# Image jobs get their own queue: slow, metered AI calls never hold up table jobs,
+# and a deployment can run a separate worker for them (`--queues=images`).
+IMAGES_QUEUE = "images"
+
 app = Celery("durango", broker=queue.broker_url, include=["durango.worker.tasks"])
 app.conf.update(
     # JSON only: pickle would let anyone who can write to Redis run code in the worker.
@@ -57,6 +61,8 @@ app.conf.update(
     },
     # Workers keep retrying to reach Redis at startup (e.g. compose starts them together)
     broker_connection_retry_on_startup=True,
+    # Image jobs (AI calls) go to their own queue; everything else to "celery"
+    task_routes={"durango.uploads.extract_image": {"queue": IMAGES_QUEUE}},
     timezone="UTC",
     enable_utc=True,
 )

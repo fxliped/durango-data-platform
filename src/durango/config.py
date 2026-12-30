@@ -87,8 +87,13 @@ class QueueSettings(BaseSettings):
     soft_time_limit_seconds: int = 10 * 60
     # ...and past this the worker process is killed (for jobs stuck in C code)
     time_limit_seconds: int = 12 * 60
-    # how many times a job is retried after a transient error (S3/DB/network)
+    # how many times a job is retried after a transient error (S3/DB/network/AI)
     max_retries: int = 5
+    # image extraction (one Claude call per job) on the "images" queue
+    image_soft_time_limit_seconds: int = 5 * 60
+    image_time_limit_seconds: int = 6 * 60
+    # Celery rate limit per worker process, e.g. "30/m"; tune to the API tier
+    image_rate_limit: str = "30/m"
 
 
 @lru_cache

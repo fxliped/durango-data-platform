@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from durango.api import auth
 from durango.config import get_auth_settings, settings
 from durango.db.database import get_db
+from durango.extraction import pipeline
 from durango.main import app
 from durango.upload import processing
 from durango.worker import tasks
@@ -70,6 +71,7 @@ def session_factory(
         # background jobs open their own sessions: give them this connection too
         monkeypatch.setattr(processing, "SessionLocal", factory)
         monkeypatch.setattr(tasks, "SessionLocal", factory)
+        monkeypatch.setattr(pipeline, "SessionLocal", factory)
         yield factory
         outer.rollback()
 

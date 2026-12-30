@@ -14,5 +14,7 @@ web:
 # it's the only pool that enforces the soft/hard time limits (threads and solo don't).
 # On macOS the children are spawned (fresh interpreters, no fork-safety issues with
 # DuckDB/boto3); on Linux they fork, and app.py gives each child its own DB pool.
+# --queues: "celery" (tables) and "images" (AI extraction). In production, run a
+# separate worker per queue so each scales on its own.
 worker:
-	uv run celery -A durango.worker.app worker --pool=prefork --concurrency=2 --loglevel=INFO
+	uv run celery -A durango.worker.app worker --pool=prefork --concurrency=2 --queues=celery,images --loglevel=INFO

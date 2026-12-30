@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from durango.db import models
 from durango.extraction import claude, pipeline, tables
 from durango.extraction.schema import CellRef, ExtractedTable, ImageExtraction
+from durango.worker import tasks
 
 pytestmark = pytest.mark.integration
 
@@ -171,10 +172,10 @@ def test_mark_failed_after_retries_run_out(
     db: Session, user_id: int, image_upload: ImageUploadFactory
 ) -> None:
     upload = image_upload(user_id)
-    pipeline.mark_failed(upload.id, "The AI service is busy; try again later")
+    tasks.mark_failed(upload.id, "The AI service is busy; try again later")
     db.refresh(upload)
     assert upload.status == models.DataStatus.FAILED
-    pipeline.mark_failed(upload.id, "ignored: already failed")
+    tasks.mark_failed(upload.id, "ignored: already failed")
     db.refresh(upload)
     assert upload.error_message == "The AI service is busy; try again later"
 

@@ -5,8 +5,9 @@ Contract for the job queue (see `extract_image`):
 - Ends in READY (description only), NEEDS_REVIEW (a table a person must check),
   or FAILED (with a user-facing `error_message`).
 - Raises `ExtractionRetryableError` for temporary problems and leaves the upload
-  PROCESSING, so the queue can retry with backoff. When retries run out, the
-  queue calls `mark_failed`.
+  PROCESSING, so the queue can retry with backoff (it is a `TransientError`, so the
+  worker's one retry policy covers it). When retries run out, the task's
+  `on_failure` marks the upload FAILED.
 """
 
 import logging
@@ -21,14 +22,16 @@ from durango.db import models
 from durango.db.database import SessionLocal
 from durango.extraction import claude, tables
 from durango.extraction.images import ImageRejectedError, prepare_image
+from durango.upload import formats
 from durango.upload.storage import get_s3_client, processed_key
+from durango.worker.retry import TransientError
 
 logger = logging.getLogger(__name__)
 
-IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
+IMAGE_TYPES = {f.content_type for f in formats.FORMATS if f.kind is formats.Kind.IMAGE}
 
 
-class ExtractionRetryableError(Exception):
+class ExtractionRetryableError(TransientError):
     """Temporary failure (AI rate limit/overload, network, storage): retry later."""
 
 
@@ -44,7 +47,7 @@ def extract_image(upload_id: int) -> None:
         if upload is None or upload.status != models.DataStatus.PROCESSING:
             return  # already handled (or deleted): nothing to do
         if upload.content_type not in IMAGE_TYPES:
-            return  # not ours; the processor registry shouldn't send it here
+            return  # not ours; processing only queues images here
 
         settings = get_ai_settings()
         if not settings.extraction_enabled:
@@ -64,15 +67,6 @@ def extract_image(upload_id: int) -> None:
             db.rollback()  # stay PROCESSING so the retry passes the check above
             raise
         db.commit()
-
-
-def mark_failed(upload_id: int, message: str) -> None:
-    """For the queue, once retries are exhausted: give up with a clear message."""
-    with SessionLocal() as db:
-        upload = db.get(models.FileMetadata, upload_id)
-        if upload is not None and upload.status == models.DataStatus.PROCESSING:
-            _fail(upload, message)
-            db.commit()
 
 
 def _fail(upload: models.FileMetadata, message: str) -> None:
