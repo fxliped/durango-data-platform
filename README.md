@@ -32,6 +32,7 @@ Durango is the open-source data platform for teams to upload their data and get 
 | Query datasets (filter / group / aggregate over Parquet) | 📋 Planned |
 | Track changes across versions of a dataset | 📋 Planned |
 | AI-assisted insights in plain language (Claude) | 📋 Planned |
+| Background processing in Celery workers (Redis), with retries | ✅ Done |
 | Offline-friendly, resumable uploads for poor field connections | 📋 Planned |
 
 ## Architecture
@@ -44,10 +45,13 @@ flowchart LR
     A -- metadata --> P[(PostgreSQL<br/>users · workspaces · datasets · columns)]
     A -- "3. presigned POST" --> U
     U -- "4. upload file directly" --> S[(S3<br/>raw/ · processed/)]
-    A -- "5. background job: CSV → Parquet (DuckDB)" --> S
+    A -- "5. queue job" --> R[(Redis)]
+    R --> W[Celery worker]
+    W -- "6. CSV → Parquet (DuckDB)" --> S
+    W -- "profile: rows · columns" --> P
 ```
 
-**Postgres holds facts about the data; object storage holds the data.** Uploaded files never pass through the API server: the browser sends them straight to S3, and a background job converts them to Parquet and records the profile in Postgres. Queries run with DuckDB over the Parquet files, so user tables never bloat the metadata database.
+**Postgres holds facts about the data; object storage holds the data.** Uploaded files never pass through the API server: the browser sends them straight to S3, and the API queues a job on Redis that a separate Celery worker picks up: it converts the file to Parquet and records the profile in Postgres. Jobs survive API restarts, transient S3/database errors are retried with backoff, and a job that finally fails marks the upload failed instead of leaving it stuck. Queries run with DuckDB over the Parquet files, so user tables never bloat the metadata database.
 
 | Layer | Technology |
 |---|---|
@@ -56,7 +60,7 @@ flowchart LR
 | Auth | Keycloak (OIDC); the API only verifies JWTs, so any OIDC provider works |
 | Metadata database | PostgreSQL 18, SQLAlchemy 2, Alembic migrations |
 | File storage | S3 (RustFS locally) |
-| Processing | DuckDB → Parquet |
+| Processing | DuckDB → Parquet, in Celery workers (Redis broker) |
 | Local environment | Docker Compose, uv |
 | Quality | pytest (~98% coverage, moto + real-S3 integration tests), ruff, mypy, oxlint, GitHub Actions |
 
@@ -76,13 +80,19 @@ See [docs/design.md](docs/design.md) for the full design.
 git clone https://github.com/fxliped/durango-data-platform.git
 cd durango-data-platform
 cp .env.example .env             # then set your own values
-docker compose up -d             # Postgres, S3 (RustFS), Keycloak
+docker compose up -d             # Postgres, S3 (RustFS), Redis, Keycloak
 uv sync                          # Python dependencies
 uv run alembic upgrade head      # create the database tables
 uv run uvicorn durango.main:app --reload    # API → http://localhost:8000/docs
 ```
 
-In a second terminal:
+In a second terminal, start the worker that processes uploads:
+
+```bash
+make worker                      # Celery worker, takes jobs from Redis
+```
+
+In a third terminal:
 
 ```bash
 cd web
@@ -104,6 +114,7 @@ src/durango/
 ├── api/             # routes: auth (token check), users, workspaces, uploads
 ├── db/              # engine, models, schemas
 ├── upload/          # S3 storage, DuckDB processing, previews
+├── worker/          # Celery app, background jobs, retry rules
 └── migrations/      # Alembic
 web/                 # React app
 infra/keycloak/      # Keycloak realm (imported on first start)
@@ -125,7 +136,7 @@ Pre-commit runs formatting and lint checks on every commit (`uv run pre-commit i
 1. **Sharing:** invite members to workspaces, manage roles
 2. **Querying:** filter / group / aggregate endpoint over Parquet with DuckDB
 3. **AI insights:** plain-language findings on a dataset with the Claude API
-4. **Reliability:** a real job queue (Redis) instead of in-process background tasks; resumable multipart uploads for poor connections
+4. **Reliability:** resumable multipart uploads for poor connections; clean up uploads stuck in pending/processing
 5. **Scale:** a PySpark job writing partitioned Parquet; dataset versioning
 6. **Production:** deploy to AWS (RDS, S3, Keycloak in production mode, HTTPS)
 
