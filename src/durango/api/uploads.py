@@ -19,20 +19,10 @@ from durango.db.schemas import (
     UploadInit,
     UploadInitResponse,
 )
-from durango.upload import analytics, storage
+from durango.upload import analytics, formats, storage
 from durango.upload.processing import process_upload
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
-
-ALLOWED_TYPES = {
-    ".csv": "text/csv",
-    ".tsv": "text/tab-separated-values",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
-}
-
 
 CAN_UPLOAD = {models.WorkspaceRole.OWNER, models.WorkspaceRole.EDITOR}
 
@@ -84,19 +74,21 @@ def init_upload(
                 status.HTTP_403_FORBIDDEN, detail="Viewers can't upload to a workspace"
             )
 
-    # why do we need the "suffix", and what does this suffix method do?
-    suffix = Path(body.filename).suffix.lower()
-    content_type = ALLOWED_TYPES.get(suffix)
-    if content_type is None:
+    # The suffix decides the format (and its content type); it is kept on the
+    # storage key so processing knows how to read the file. Can be double: ".csv.gz"
+    suffix = formats.match_suffix(body.filename)
+    if suffix is None:
         raise HTTPException(
             status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Supported file types: {', '.join(sorted(ALLOWED_TYPES))}",
+            detail=f"Supported file types: {', '.join(sorted(formats.BY_SUFFIX))}",
         )
+    content_type = formats.BY_SUFFIX[suffix].content_type
+    name = Path(body.filename).name
 
     upload = models.FileMetadata(
         user_id=user.id,
         workspace_id=body.workspace_id,
-        title=body.title or Path(body.filename).stem,
+        title=body.title or name[: -len(suffix)] or name,
         description=body.description,
         original_filename=body.filename,
         content_type=content_type,

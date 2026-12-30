@@ -2,7 +2,8 @@
 
 from typing import Any
 
-from durango.upload.processing import _sql_str, connect_duckdb
+from durango.upload.formats import sql_str
+from durango.upload.processing import connect_duckdb
 from durango.upload.storage import s3_uri
 
 MAX_PREVIEW_ROWS = 500
@@ -16,7 +17,7 @@ def preview(
     """First `limit` rows after `offset`. DuckDB only fetches the row groups it needs."""
     with connect_duckdb() as con:
         rel = con.execute(
-            f"SELECT * FROM read_parquet({_sql_str(s3_uri(parquet_key))}) LIMIT ? OFFSET ?",
+            f"SELECT * FROM read_parquet({sql_str(s3_uri(parquet_key))}) LIMIT ? OFFSET ?",
             [limit, offset],
         )
         columns = [d[0] for d in rel.description]

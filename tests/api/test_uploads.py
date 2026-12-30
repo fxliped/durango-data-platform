@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from durango.api import uploads
 from durango.config import get_s3_settings
 from durango.db import models
-from durango.upload import storage
+from durango.upload import processing, storage
 
 BUCKET = "test-bucket"
 CSV = b"city,population\nDurango,616000\nTorreon,720000\n"
@@ -295,3 +295,35 @@ def test_preview_limit_is_capped(client: TestClient, user_id: int) -> None:
     init = init_upload(client, user_id)
     resp = client.get(f"/api/uploads/{init['upload']['id']}/preview?limit=10000")
     assert resp.status_code == 422
+
+
+# ---- processing (no S3 needed for these paths) ----
+def processing_row(db: Session, user_id: int, key: str) -> models.FileMetadata:
+    upload = models.FileMetadata(
+        user_id=user_id,
+        title="x",
+        original_filename="x",
+        content_type="application/octet-stream",
+        size_bytes=1,
+        storage_key=key,
+        status=models.DataStatus.PROCESSING,
+    )
+    db.add(upload)
+    db.commit()
+    return upload
+
+
+def test_image_goes_straight_to_ready(db: Session, user_id: int) -> None:
+    upload = processing_row(db, user_id, f"raw/{user_id}/abc.png")
+    processing.process_upload(upload.id)
+    db.refresh(upload)
+    assert upload.status == models.DataStatus.READY
+    assert upload.columns == []
+
+
+def test_unknown_stored_format_fails(db: Session, user_id: int) -> None:
+    upload = processing_row(db, user_id, f"raw/{user_id}/abc.exe")
+    processing.process_upload(upload.id)
+    db.refresh(upload)
+    assert upload.status == models.DataStatus.FAILED
+    assert upload.error_message == "Unsupported file type"
