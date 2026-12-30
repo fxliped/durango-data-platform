@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from durango.db.models import DataStatus, WorkspaceRole
+from durango.db.models import DataStatus, ReviewStatus, WorkspaceRole
 
 # raw file bytes (what is actually uploaded), as the main function of the program is for users to upload their data or images
 # file metadata
@@ -109,6 +109,42 @@ class DatasetPreview(BaseModel):
     offset: int
     limit: int
     total_rows: int | None
+
+
+class CellPosition(BaseModel):
+    """A table cell by 0-based position (row in `rows`, column in `columns`)."""
+
+    row: int
+    column: int
+
+
+class ExtractionRead(BaseModel):
+    """What AI read from an image, for a person to review."""
+
+    upload_id: int
+    status: DataStatus  # the upload's status: needs_review until approved
+    review_status: ReviewStatus
+    model: str
+    prompt_version: str
+    description: str
+    tags: list[str]
+    has_table: bool
+    columns: list[str]
+    rows: list[list[str]]  # every cell as text; "" is blank
+    low_confidence_cells: list[CellPosition]
+    reviewed_by: int | None
+    reviewed_at: datetime | None
+
+
+MAX_REVIEW_ROWS = 5000
+MAX_REVIEW_COLUMNS = 200
+
+
+class ExtractionUpdate(BaseModel):
+    """The reviewer's corrected table (the whole table, not a diff)."""
+
+    columns: list[str] = Field(min_length=1, max_length=MAX_REVIEW_COLUMNS)
+    rows: list[list[str]] = Field(max_length=MAX_REVIEW_ROWS)
 
 
 # class UserUpdate

@@ -116,7 +116,7 @@ def _extract(db: Session, upload: models.FileMetadata) -> None:
         except duckdb.Error as err:
             logger.exception("Writing extracted table for upload %s failed", upload.id)
             raise _PermanentError("Couldn't save the extracted table") from err
-        _apply_profile(upload, out_key, profile)
+        apply_profile(db, upload, out_key, profile)
         upload.status = models.DataStatus.NEEDS_REVIEW
     else:
         upload.status = models.DataStatus.READY
@@ -151,12 +151,16 @@ def _extract(db: Session, upload: models.FileMetadata) -> None:
     db.add(upload_extraction)
 
 
-def _apply_profile(
-    upload: models.FileMetadata, key: str, profile: tables.TableProfile
+def apply_profile(
+    db: Session, upload: models.FileMetadata, key: str, profile: tables.TableProfile
 ) -> None:
     """Record the Parquet location and column profile, like a CSV upload's."""
     upload.processed_key = key
     upload.row_count = profile.row_count
+    # Delete the old columns first: SQLAlchemy inserts new rows before deleting
+    # orphans, which would clash with UNIQUE (dataset_id, position)
+    upload.columns.clear()
+    db.flush()
     upload.columns = [
         models.DatasetColumn(
             position=i, name=c.name, data_type=c.data_type, null_count=c.null_count

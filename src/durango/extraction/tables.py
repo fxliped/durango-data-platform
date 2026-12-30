@@ -38,12 +38,14 @@ def normalize(
     width = max([len(columns), *(len(r) for r in rows)])
     names = [c.strip() for c in columns] + [""] * (width - len(columns))
     unique: list[str] = []
+    seen: set[str] = set()  # lowercased: SQL names are case-insensitive
     for i, name in enumerate(names):
-        name = name or f"column_{i + 1}"
+        name = (name or f"column_{i + 1}")[:200]  # dataset_columns.name limit
         candidate, n = name, 2
-        while candidate in unique:  # "count", "count" -> "count", "count_2"
+        while candidate.lower() in seen:  # "count", "Count" -> "count", "Count_2"
             candidate, n = f"{name}_{n}", n + 1
         unique.append(candidate)
+        seen.add(candidate.lower())
     return unique, [r + [""] * (width - len(r)) for r in rows]
 
 
