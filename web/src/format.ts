@@ -15,6 +15,20 @@ export const formatDate = (iso: string) =>
 
 export const formatNumber = (n: number) => n.toLocaleString();
 
-/** text/csv -> CSV, image/png -> PNG */
-export const fileKind = (contentType: string, filename: string) =>
-  filename.split(".").pop()?.toUpperCase() ?? contentType;
+// Double suffixes first: the last one alone (".gz") doesn't say what's inside
+const KINDS: [suffix: string, label: string][] = [
+  [".csv.gz", "CSV (gzip)"],
+  [".tsv.gz", "TSV (gzip)"],
+  [".xlsx", "Excel"],
+  [".ndjson", "NDJSON"],
+  [".jsonl", "NDJSON"],
+  [".parquet", "Parquet"],
+];
+
+/** cities.csv -> CSV, cities.csv.gz -> CSV (gzip), report.xlsx -> Excel */
+export function fileKind(contentType: string, filename: string): string {
+  const name = filename.toLowerCase();
+  const known = KINDS.find(([suffix]) => name.endsWith(suffix));
+  if (known) return known[1];
+  return filename.includes(".") ? filename.split(".").pop()!.toUpperCase() : contentType;
+}

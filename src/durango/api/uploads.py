@@ -1,7 +1,7 @@
 """Process for uploading files, from presign/initialization -> client uploads -> background processing"""
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, status
 from sqlalchemy import select
@@ -19,20 +19,10 @@ from durango.db.schemas import (
     UploadInit,
     UploadInitResponse,
 )
-from durango.upload import analytics, storage
+from durango.upload import analytics, formats, storage
 from durango.upload.processing import process_upload
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
-
-ALLOWED_TYPES = {
-    ".csv": "text/csv",
-    ".tsv": "text/tab-separated-values",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
-}
-
 
 CAN_UPLOAD = {models.WorkspaceRole.OWNER, models.WorkspaceRole.EDITOR}
 
@@ -53,6 +43,15 @@ def _get_upload(
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found"
     )
+
+
+def _reject(db: DbSession, upload: models.FileMetadata, message: str) -> NoReturn:
+    """Fail the upload for good: delete the object so nothing ever reads it."""
+    storage.delete(upload.storage_key)
+    upload.status = models.DataStatus.FAILED
+    upload.error_message = message
+    db.commit()  # saves the FAILED status + message before the error response
+    raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=message)
 
 
 @router.get("", response_model=list[DataUploadRead])
@@ -84,19 +83,21 @@ def init_upload(
                 status.HTTP_403_FORBIDDEN, detail="Viewers can't upload to a workspace"
             )
 
-    # why do we need the "suffix", and what does this suffix method do?
-    suffix = Path(body.filename).suffix.lower()
-    content_type = ALLOWED_TYPES.get(suffix)
-    if content_type is None:
+    # The suffix decides the format (and its content type); it is kept on the
+    # storage key so processing knows how to read the file. Can be double: ".csv.gz"
+    suffix = formats.match_suffix(body.filename)
+    if suffix is None:
         raise HTTPException(
             status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Supported file types: {', '.join(sorted(ALLOWED_TYPES))}",
+            detail=f"Supported file types: {', '.join(sorted(formats.BY_SUFFIX))}",
         )
+    content_type = formats.BY_SUFFIX[suffix].content_type
+    name = Path(body.filename).name
 
     upload = models.FileMetadata(
         user_id=user.id,
         workspace_id=body.workspace_id,
-        title=body.title or Path(body.filename).stem,
+        title=body.title or name[: -len(suffix)] or name,
         description=body.description,
         original_filename=body.filename,
         content_type=content_type,
@@ -140,14 +141,12 @@ def complete_upload(
             detail="The file hasn't reached storage yet",
         )
     if obj.size_bytes != upload.size_bytes or obj.content_type != upload.content_type:
-        storage.delete(upload.storage_key)
-        upload.status = models.DataStatus.FAILED
-        upload.error_message = "Uploaded file does not match what was declared"
-        # what are we committing here?
-        db.commit()
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, detail=upload.error_message
-        )
+        _reject(db, upload, "Uploaded file does not match what was declared")
+    fmt = formats.for_filename(upload.storage_key)
+    if fmt is None:
+        _reject(db, upload, "Unsupported file type")
+    if not formats.stored_content_matches(fmt, upload.storage_key):
+        _reject(db, upload, f"This file's contents are not a valid {fmt.label} file")
 
     upload.status = models.DataStatus.PROCESSING
     db.commit()
