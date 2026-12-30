@@ -4,6 +4,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
+from durango.upload import storage
+
+# Enough leading bytes to cover every signature below (WEBP's ends at byte 12)
+SIGNATURE_BYTES = 12
+ZIP = ((0, b"PK\x03\x04"),)  # .xlsx is a ZIP of XML files
+GZIP = ((0, b"\x1f\x8b"),)
+
 
 class Kind(StrEnum):
     TABLE = "table"  # rows and columns: converted to Parquet and profiled
@@ -24,6 +31,13 @@ class FileFormat:
     reader: Callable[[str], str] | None = None
     # DuckDB extensions the reader needs (httpfs is always loaded)
     extensions: tuple[str, ...] = ()
+    # Magic bytes as (offset, bytes) pairs that binary files must start with.
+    # Empty for text formats: they have no signature (DuckDB's parser checks them).
+    signature: tuple[tuple[int, bytes], ...] = ()
+
+    def matches(self, head: bytes) -> bool:
+        """Do the file's first bytes look like this format?"""
+        return all(head[at : at + len(magic)] == magic for at, magic in self.signature)
 
 
 FORMATS: tuple[FileFormat, ...] = (
@@ -47,6 +61,7 @@ FORMATS: tuple[FileFormat, ...] = (
         "application/gzip",
         Kind.TABLE,
         reader=lambda uri: f"read_csv({sql_str(uri)}, compression = 'gzip')",
+        signature=GZIP,
     ),
     FileFormat(
         "TSV (gzip)",
@@ -54,6 +69,7 @@ FORMATS: tuple[FileFormat, ...] = (
         "application/gzip",
         Kind.TABLE,
         reader=lambda uri: f"read_csv({sql_str(uri)}, compression = 'gzip')",
+        signature=GZIP,
     ),
     FileFormat(
         "Excel",
@@ -66,6 +82,7 @@ FORMATS: tuple[FileFormat, ...] = (
         # readers (checked against RustFS), so no temp-file download is needed.
         reader=lambda uri: f"read_xlsx({sql_str(uri)}, header = true)",
         extensions=("excel",),
+        signature=ZIP,
     ),
     FileFormat(
         "JSON",
@@ -88,10 +105,29 @@ FORMATS: tuple[FileFormat, ...] = (
         "application/vnd.apache.parquet",
         Kind.TABLE,
         reader=lambda uri: f"read_parquet({sql_str(uri)})",
+        signature=((0, b"PAR1"),),
     ),
-    FileFormat("PNG", (".png",), "image/png", Kind.IMAGE),
-    FileFormat("JPEG", (".jpg", ".jpeg"), "image/jpeg", Kind.IMAGE),
-    FileFormat("WEBP", (".webp",), "image/webp", Kind.IMAGE),
+    FileFormat(
+        "PNG",
+        (".png",),
+        "image/png",
+        Kind.IMAGE,
+        signature=((0, b"\x89PNG\r\n\x1a\n"),),
+    ),
+    FileFormat(
+        "JPEG",
+        (".jpg", ".jpeg"),
+        "image/jpeg",
+        Kind.IMAGE,
+        signature=((0, b"\xff\xd8\xff"),),
+    ),
+    FileFormat(
+        "WEBP",
+        (".webp",),
+        "image/webp",
+        Kind.IMAGE,
+        signature=((0, b"RIFF"), (8, b"WEBP")),  # bytes 4-7 are the file size
+    ),
 )
 
 BY_SUFFIX = {suffix: fmt for fmt in FORMATS for suffix in fmt.suffixes}
@@ -111,3 +147,14 @@ def match_suffix(filename: str) -> str | None:
 def for_filename(filename: str) -> FileFormat | None:
     suffix = match_suffix(filename)
     return BY_SUFFIX[suffix] if suffix else None
+
+
+def stored_content_matches(fmt: FileFormat, key: str) -> bool:
+    """Check a stored object's real content, not just the name the client gave it.
+
+    The extension and Content-Type are whatever the client chose; magic bytes stop
+    e.g. an executable renamed to .xlsx before any parser touches it.
+    """
+    if not fmt.signature:
+        return True
+    return fmt.matches(storage.read_head(key, SIGNATURE_BYTES))

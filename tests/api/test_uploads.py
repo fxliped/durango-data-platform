@@ -358,3 +358,86 @@ def test_unknown_stored_format_fails(db: Session, user_id: int) -> None:
     db.refresh(upload)
     assert upload.status == models.DataStatus.FAILED
     assert upload.error_message == "Unsupported file type"
+
+
+# ---- content check (magic bytes) ----
+XLSX = b"PK\x03\x04" + b"\x00" * 30
+PARQUET = b"PAR1" + b"\x00" * 30 + b"PAR1"
+GZIP = b"\x1f\x8b\x08\x00" + b"\x00" * 20
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 20
+WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 20
+
+
+def complete_with(
+    client: TestClient, user_id: int, filename: str, body: bytes
+) -> tuple[Any, Any]:
+    init = init_upload(client, user_id, filename=filename, size=len(body))
+    browser_upload(init, body, init["presigned"]["fields"]["Content-Type"])
+    return init, client.post(f"/api/uploads/{init['upload']['id']}/complete")
+
+
+@pytest.mark.parametrize(
+    ("filename", "body"),
+    [
+        ("report.xlsx", XLSX),
+        ("table.parquet", PARQUET),
+        ("cities.csv.gz", GZIP),
+        ("camps.tsv.gz", GZIP),
+        ("map.png", PNG),
+        ("photo.jpg", JPEG),
+        ("photo.webp", WEBP),
+        ("sites.json", b'[{"a": 1}]'),  # text formats have no signature to check
+        ("events.ndjson", b'{"a": 1}\n'),
+    ],
+)
+def test_real_file_contents_are_accepted(
+    client: TestClient, user_id: int, filename: str, body: bytes
+) -> None:
+    _, resp = complete_with(client, user_id, filename, body)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "processing"
+
+
+@pytest.mark.parametrize(
+    ("filename", "body", "label"),
+    [
+        ("report.xlsx", b"MZ\x90\x00 an executable renamed", "Excel"),
+        ("table.parquet", CSV, "Parquet"),
+        ("cities.csv.gz", CSV, "CSV (gzip)"),  # named .gz but never compressed
+        ("map.png", JPEG, "PNG"),
+        ("photo.jpg", PNG, "JPEG"),
+        ("photo.webp", b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 20, "WEBP"),
+        ("tiny.png", b"\x89P", "PNG"),  # shorter than the signature
+    ],
+)
+def test_fake_file_contents_fail_and_delete(
+    client: TestClient, user_id: int, filename: str, body: bytes, label: str
+) -> None:
+    init, resp = complete_with(client, user_id, filename, body)
+    assert resp.status_code == 422
+    message = f"This file's contents are not a valid {label} file"
+    assert resp.json()["detail"] == message
+    assert storage.stat(init["presigned"]["fields"]["key"]) is None
+    detail = client.get(f"/api/uploads/{init['upload']['id']}").json()
+    assert detail["status"] == "failed"
+    assert detail["error_message"] == message
+
+
+def test_complete_with_unknown_stored_format_fails(
+    client: TestClient, db: Session, user_id: int
+) -> None:
+    init = init_upload(client, user_id)
+    browser_upload(init, CSV)
+    upload = db.get(models.FileMetadata, init["upload"]["id"])
+    assert upload is not None
+    upload.storage_key = upload.storage_key.removesuffix(".csv") + ".exe"
+    db.commit()
+    storage.get_s3_client().copy_object(
+        Bucket=BUCKET,
+        Key=upload.storage_key,
+        CopySource={"Bucket": BUCKET, "Key": init["presigned"]["fields"]["key"]},
+    )
+    resp = client.post(f"/api/uploads/{upload.id}/complete")
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Unsupported file type"

@@ -107,5 +107,13 @@ def stat(key: str) -> StoredObject | None:
     )
 
 
+def read_head(key: str, size: int) -> bytes:
+    """The first `size` bytes of an object (a ranged GET: the rest never downloads)."""
+    obj = get_s3_client().get_object(
+        Bucket=get_s3_settings().bucket, Key=key, Range=f"bytes=0-{size - 1}"
+    )
+    return obj["Body"].read()
+
+
 def delete(key: str) -> None:
     get_s3_client().delete_object(Bucket=get_s3_settings().bucket, Key=key)
