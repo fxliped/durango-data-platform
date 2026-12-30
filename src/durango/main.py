@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from durango.api import uploads, users, workspaces
+from durango.api import extractions, uploads, users, workspaces
 from durango.api.deps import DbSession
 from durango.config import get_app_settings
 from durango.db.database import engine
@@ -21,12 +21,13 @@ app = FastAPI(title="Durango API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_app_settings().cors_origins,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
 app.include_router(users.router)
 app.include_router(workspaces.router)
 app.include_router(uploads.router)
+app.include_router(extractions.router)
 
 
 @app.get("/health")

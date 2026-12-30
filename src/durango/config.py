@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -93,6 +94,44 @@ class QueueSettings(BaseSettings):
 @lru_cache
 def get_queue_settings() -> QueueSettings:
     return QueueSettings()
+
+
+# Effort levels the API accepts in `output_config.effort`
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+
+
+class AISettings(BaseSettings):
+    """Claude-based extraction from images (tables in photos of field forms, etc.)."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_PATH, env_prefix="AI_", extra="ignore"
+    )
+
+    # Off by default: turning it on sends uploaded images to Anthropic's API, so a
+    # team has to decide that on purpose (see the README's "AI extraction" section)
+    extraction_enabled: bool = False
+    # Claude Opus 5.6 requires 30-day data retention on the Anthropic org. Orgs on
+    # zero data retention (ZDR) get a 400 on every request: set "claude-opus-5-5".
+    model: str = "claude-opus-5-6"
+    # Thinking can't be turned off on Opus 5.6; effort is the depth/cost control.
+    # The API default is "medium", but we set it explicitly so it's visible here.
+    effort: Effort = "medium"
+    # Output budget per request. The call streams, so a large value can't hit an
+    # HTTP timeout; thinking tokens count toward it too.
+    max_output_tokens: int = 32000
+    # Claude's high-resolution vision limits (Claude 4.7 and later): bigger images
+    # get downscaled by the API anyway, so we downscale first and send fewer bytes
+    max_image_edge_px: int = 2576
+    max_image_tokens: int = 4784
+    # Decompression-bomb guard: a tiny PNG can declare billions of pixels
+    max_image_pixels: int = 60_000_000
+    # Don't even download a raw upload bigger than this for extraction
+    max_image_bytes: int = 50 * 1024 * 1024
+
+
+@lru_cache
+def get_ai_settings() -> AISettings:
+    return AISettings()
 
 
 @lru_cache

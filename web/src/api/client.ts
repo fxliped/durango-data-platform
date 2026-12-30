@@ -8,6 +8,8 @@ export type UploadDetail = components["schemas"]["DatasetDetail"];
 export type UploadInitResponse = components["schemas"]["UploadInitResponse"];
 export type Preview = components["schemas"]["DatasetPreview"];
 export type UploadStatus = Upload["status"];
+export type Extraction = components["schemas"]["ExtractionRead"];
+export type ExtractionUpdate = components["schemas"]["ExtractionUpdate"];
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
@@ -69,6 +71,13 @@ export const api = {
       body: json({ filename: file.name, size_bytes: file.size, workspace_id: workspaceId ?? null }),
     }),
   completeUpload: (id: number) => request<Upload>(`/api/uploads/${id}/complete`, { method: "POST" }),
+
+  /** What AI read from an image upload (404 if it wasn't run). */
+  getExtraction: (id: number) => request<Extraction>(`/api/uploads/${id}/extraction`),
+  saveExtraction: (id: number, table: ExtractionUpdate) =>
+    request<Extraction>(`/api/uploads/${id}/extraction`, { method: "PUT", body: json(table) }),
+  approveExtraction: (id: number) =>
+    request<Extraction>(`/api/uploads/${id}/extraction/approve`, { method: "POST" }),
 };
 
 /** The server is still working on it, so the UI should keep polling.

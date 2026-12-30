@@ -18,6 +18,7 @@ from sqlalchemy import (
 )
 
 # Mapped and mapped_column declare a column together with its Python type
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from durango.db.database import Base
@@ -126,6 +127,8 @@ class DataStatus(enum.StrEnum):
     PROCESSING = "processing"
     READY = "ready"
     FAILED = "failed"
+    # AI read a table from an image; a person must check it before it counts as data
+    NEEDS_REVIEW = "needs_review"
 
 
 class FileMetadata(TimestampMixin, Base):  # metadata of the upload
@@ -193,3 +196,51 @@ class DatasetColumn(Base):  # data extracted from the upload
     null_count: Mapped[int | None] = mapped_column(BigInteger)
 
     dataset: Mapped[FileMetadata] = relationship(back_populates="columns")
+
+
+class ReviewStatus(enum.StrEnum):
+    PENDING = "pending"  # a table was found and is waiting for a person to check it
+    APPROVED = "approved"  # a person checked (and maybe corrected) it
+    NOT_NEEDED = "not_needed"  # no table found: only a description, nothing to check
+
+
+class ImageExtraction(TimestampMixin, Base):
+    """What Claude read from one image upload, and who reviewed it.
+
+    The extracted rows themselves live in Parquet at the upload's `processed_key`,
+    like any CSV upload; this row is the metadata needed to audit and review them.
+    """
+
+    __tablename__ = "image_extractions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # one extraction per upload (unique); deleted with the upload
+    upload_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("file_metadata.id", ondelete="CASCADE"),
+        unique=True,
+    )
+    # which model and prompt produced this, so results can be compared and redone
+    model: Mapped[str] = mapped_column(String(100))
+    prompt_version: Mapped[str] = mapped_column(String(50))
+    description: Mapped[str] = mapped_column(Text)
+    # JSONB: a short list read as a whole, never queried by element, so no extra table
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    has_table: Mapped[bool] = mapped_column(Boolean)
+    # cells the model wasn't sure about: [{"row": 0, "column": 2}, ...] (0-based)
+    low_confidence_cells: Mapped[list[dict[str, int]]] = mapped_column(
+        JSONB, default=list
+    )
+    input_tokens: Mapped[int] = mapped_column(Integer)
+    output_tokens: Mapped[int] = mapped_column(Integer)
+    # Anthropic's request id: what their support asks for when something looks wrong
+    request_id: Mapped[str | None] = mapped_column(String(100))
+    review_status: Mapped[ReviewStatus] = mapped_column(
+        Enum(ReviewStatus, native_enum=False, length=20)
+    )
+    reviewed_by: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    upload: Mapped[FileMetadata] = relationship()
