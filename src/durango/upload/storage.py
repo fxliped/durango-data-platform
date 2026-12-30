@@ -56,7 +56,7 @@ def raw_key(user_id: int, suffix: str) -> str:
 
 def processed_key(user_id: int, upload_id: int) -> str:
     """Where the analytics-ready Parquet copy lives."""
-    return f"processesed/{user_id}/{upload_id}.parquet"
+    return f"processed/{user_id}/{upload_id}.parquet"
 
 
 # what is a 'uri'?
