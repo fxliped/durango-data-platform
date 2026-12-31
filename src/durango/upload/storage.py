@@ -56,7 +56,7 @@ def raw_key(user_id: int, suffix: str) -> str:
 
 def processed_key(user_id: int, upload_id: int) -> str:
     """Where the analytics-ready Parquet copy lives."""
-    return f"processesed/{user_id}/{upload_id}.parquet"
+    return f"processed/{user_id}/{upload_id}.parquet"
 
 
 # what is a 'uri'?
@@ -105,6 +105,14 @@ def stat(key: str) -> StoredObject | None:
     return StoredObject(
         size_bytes=head["ContentLength"], content_type=head["ContentType"]
     )
+
+
+def read_head(key: str, size: int) -> bytes:
+    """The first `size` bytes of an object (a ranged GET: the rest never downloads)."""
+    obj = get_s3_client().get_object(
+        Bucket=get_s3_settings().bucket, Key=key, Range=f"bytes=0-{size - 1}"
+    )
+    return obj["Body"].read()
 
 
 def delete(key: str) -> None:

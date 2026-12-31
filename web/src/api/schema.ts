@@ -157,6 +157,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/uploads/{upload_id}/extraction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Extraction
+         * @description Anyone who can see the upload can see what AI read from it.
+         */
+        get: operations["get_extraction_api_uploads__upload_id__extraction_get"];
+        /**
+         * Update Extraction
+         * @description Replace the table with the reviewer's corrected version.
+         */
+        put: operations["update_extraction_api_uploads__upload_id__extraction_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/uploads/{upload_id}/extraction/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Extraction
+         * @description A person checked the table: it becomes ordinary, usable data (READY).
+         */
+        post: operations["approve_extraction_api_uploads__upload_id__extraction_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -182,10 +226,20 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * CellPosition
+         * @description A table cell by 0-based position (row in `rows`, column in `columns`).
+         */
+        CellPosition: {
+            /** Row */
+            row: number;
+            /** Column */
+            column: number;
+        };
+        /**
          * DataStatus
          * @enum {string}
          */
-        DataStatus: "pending" | "uploaded" | "processing" | "ready" | "failed";
+        DataStatus: "pending" | "uploaded" | "processing" | "ready" | "failed" | "needs_review";
         /** DataUploadRead */
         DataUploadRead: {
             /** Id */
@@ -277,6 +331,46 @@ export interface components {
             /** Expires In */
             expires_in: number;
         };
+        /**
+         * ExtractionRead
+         * @description What AI read from an image, for a person to review.
+         */
+        ExtractionRead: {
+            /** Upload Id */
+            upload_id: number;
+            status: components["schemas"]["DataStatus"];
+            review_status: components["schemas"]["ReviewStatus"];
+            /** Model */
+            model: string;
+            /** Prompt Version */
+            prompt_version: string;
+            /** Description */
+            description: string;
+            /** Tags */
+            tags: string[];
+            /** Has Table */
+            has_table: boolean;
+            /** Columns */
+            columns: string[];
+            /** Rows */
+            rows: string[][];
+            /** Low Confidence Cells */
+            low_confidence_cells: components["schemas"]["CellPosition"][];
+            /** Reviewed By */
+            reviewed_by: number | null;
+            /** Reviewed At */
+            reviewed_at: string | null;
+        };
+        /**
+         * ExtractionUpdate
+         * @description The reviewer's corrected table (the whole table, not a diff).
+         */
+        ExtractionUpdate: {
+            /** Columns */
+            columns: string[];
+            /** Rows */
+            rows: string[][];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -293,6 +387,11 @@ export interface components {
             /** Expires In */
             expires_in: number;
         };
+        /**
+         * ReviewStatus
+         * @enum {string}
+         */
+        ReviewStatus: "pending" | "approved" | "not_needed";
         /**
          * UploadInit
          * @description First step: client describes the file about to be uploaded
@@ -654,6 +753,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatasetPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_extraction_api_uploads__upload_id__extraction_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upload_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractionRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_extraction_api_uploads__upload_id__extraction_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upload_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtractionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractionRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_extraction_api_uploads__upload_id__extraction_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upload_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractionRead"];
                 };
             };
             /** @description Validation Error */

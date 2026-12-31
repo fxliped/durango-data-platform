@@ -6,6 +6,7 @@ const LABELS: Record<UploadStatus, string> = {
   processing: "Processing",
   ready: "Ready",
   failed: "Failed",
+  needs_review: "Needs review",
 };
 
 export function StatusBadge({ status }: { status: UploadStatus }) {

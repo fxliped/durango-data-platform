@@ -1,10 +1,10 @@
 """Process for uploading files, from presign/initialization -> client uploads -> background processing"""
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, status
-from sqlalchemy import select
+from fastapi import APIRouter, HTTPException, Query, status
+from sqlalchemy import select, update
 
 from durango.api.auth import CurrentUser
 from durango.api.deps import DbSession
@@ -19,20 +19,10 @@ from durango.db.schemas import (
     UploadInit,
     UploadInitResponse,
 )
-from durango.upload import analytics, storage
-from durango.upload.processing import process_upload
+from durango.upload import analytics, formats, storage
+from durango.worker.tasks import QueueUnavailable, enqueue_processing
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
-
-ALLOWED_TYPES = {
-    ".csv": "text/csv",
-    ".tsv": "text/tab-separated-values",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
-}
-
 
 CAN_UPLOAD = {models.WorkspaceRole.OWNER, models.WorkspaceRole.EDITOR}
 
@@ -53,6 +43,49 @@ def _get_upload(
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found"
     )
+
+
+def _reject(db: DbSession, upload: models.FileMetadata, message: str) -> NoReturn:
+    """Fail the upload for good: delete the object so nothing ever reads it."""
+    storage.delete(upload.storage_key)
+    upload.status = models.DataStatus.FAILED
+    upload.error_message = message
+    db.commit()  # saves the FAILED status + message before the error response
+    raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=message)
+
+
+def _claim_for_processing(db: DbSession, upload: models.FileMetadata) -> None:
+    """Move the upload PENDING -> PROCESSING, or 409 if another request got there first.
+
+    Two `complete` calls at once (a double click, a client retry) can both pass the
+    status check above, and both would queue a job. So the transition is one atomic
+    compare-and-set: `UPDATE ... SET status = 'processing' WHERE id = :id AND status =
+    'pending'`. Postgres row-locks the row for the UPDATE; the second request waits,
+    re-checks the WHERE against the committed row, matches nothing and gets 409.
+
+    Why not `SELECT ... FOR UPDATE`: the lock would have to be taken before the S3
+    calls (stat + magic bytes) and held across that network I/O. The conditional
+    UPDATE holds the row lock only for the UPDATE itself, until the commit right after.
+    https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED
+    """
+    claimed = db.scalar(
+        update(models.FileMetadata)
+        .where(
+            models.FileMetadata.id == upload.id,
+            models.FileMetadata.status == models.DataStatus.PENDING,
+        )
+        .values(status=models.DataStatus.PROCESSING)
+        .returning(models.FileMetadata.id)
+        # we reload the row below instead of letting the ORM guess its new state
+        .execution_options(synchronize_session=False)
+    )
+    if claimed is None:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Upload is already being processed",
+        )
+    db.refresh(upload)
 
 
 @router.get("", response_model=list[DataUploadRead])
@@ -84,19 +117,21 @@ def init_upload(
                 status.HTTP_403_FORBIDDEN, detail="Viewers can't upload to a workspace"
             )
 
-    # why do we need the "suffix", and what does this suffix method do?
-    suffix = Path(body.filename).suffix.lower()
-    content_type = ALLOWED_TYPES.get(suffix)
-    if content_type is None:
+    # The suffix decides the format (and its content type); it is kept on the
+    # storage key so processing knows how to read the file. Can be double: ".csv.gz"
+    suffix = formats.match_suffix(body.filename)
+    if suffix is None:
         raise HTTPException(
             status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Supported file types: {', '.join(sorted(ALLOWED_TYPES))}",
+            detail=f"Supported file types: {', '.join(sorted(formats.BY_SUFFIX))}",
         )
+    content_type = formats.BY_SUFFIX[suffix].content_type
+    name = Path(body.filename).name
 
     upload = models.FileMetadata(
         user_id=user.id,
         workspace_id=body.workspace_id,
-        title=body.title or Path(body.filename).stem,
+        title=body.title or name[: -len(suffix)] or name,
         description=body.description,
         original_filename=body.filename,
         content_type=content_type,
@@ -123,7 +158,7 @@ def init_upload(
 # what is this decorator, and why is this the right response model?
 @router.post("/{upload_id}/complete", response_model=DataUploadRead)
 def complete_upload(
-    upload_id: int, db: DbSession, user: CurrentUser, background: BackgroundTasks
+    upload_id: int, db: DbSession, user: CurrentUser
 ) -> models.FileMetadata:
     """Step 3: client says the upload is complete, so we verify with S3."""
     upload = _get_upload(db, upload_id, user, uploader_only=True)
@@ -140,19 +175,26 @@ def complete_upload(
             detail="The file hasn't reached storage yet",
         )
     if obj.size_bytes != upload.size_bytes or obj.content_type != upload.content_type:
-        storage.delete(upload.storage_key)
-        upload.status = models.DataStatus.FAILED
-        upload.error_message = "Uploaded file does not match what was declared"
-        # what are we committing here?
+        _reject(db, upload, "Uploaded file does not match what was declared")
+    fmt = formats.for_filename(upload.storage_key)
+    if fmt is None:
+        _reject(db, upload, "Unsupported file type")
+    if not formats.stored_content_matches(fmt, upload.storage_key):
+        _reject(db, upload, f"This file's contents are not a valid {fmt.label} file")
+
+    _claim_for_processing(db, upload)
+    db.commit()  # commit BEFORE queueing, so the worker sees PROCESSING
+    try:
+        enqueue_processing(upload.id)
+    except QueueUnavailable:
+        # Put it back to PENDING so the client can simply call `complete` again
+        upload.status = models.DataStatus.PENDING
         db.commit()
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, detail=upload.error_message
-        )
-
-    upload.status = models.DataStatus.PROCESSING
-    db.commit()
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Processing is unavailable right now. Try completing again shortly.",
+        ) from None
     db.refresh(upload)  # why do we now need the db.refresh?
-    background.add_task(process_upload, upload.id)
     return upload
 
 

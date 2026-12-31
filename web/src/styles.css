@@ -225,7 +225,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .badge-ready { color: var(--ok); }
 .badge-failed { color: var(--danger); }
 .badge-processing, .badge-uploaded { color: var(--info); }
-.badge-pending { color: var(--warn); }
+.badge-pending, .badge-needs_review { color: var(--warn); }
 
 /* ---------- upload ---------- */
 .dropzone {
@@ -298,6 +298,23 @@ input:focus { outline: none; border-color: var(--accent); }
 .fill > div { height: 100%; background: var(--ok); }
 
 .image-frame img { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 4px; }
+
+/* ---------- AI extraction review ---------- */
+.review > * + * { margin-top: 16px; }
+.review-note {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--warn) 8%, var(--surface));
+}
+.review-note strong { color: var(--warn); }
+.review-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
+.review-side { display: flex; flex-direction: column; gap: 8px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.tag { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 12px; }
+.review-table td, .review-table th { padding: 4px 6px; }
+.review-table input { width: 100%; min-width: 80px; height: 28px; font: inherit; }
+.review-table td.uncertain input { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, var(--bg)); }
 
 /* ---------- sign in ---------- */
 .signin {

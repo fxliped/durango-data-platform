@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { api, isInFlight, type UploadDetail } from "../api/client";
+import { ExtractionReview, ExtractionSummary } from "../components/ExtractionReview";
 import { StatusBadge } from "../components/StatusBadge";
 import { fileKind, formatBytes, formatDate, formatNumber } from "../format";
 
@@ -38,7 +39,7 @@ export function DatasetPage() {
 
       <dl className="facts">
         <Fact label="Rows" value={d.row_count === null ? "—" : formatNumber(d.row_count)} />
-        <Fact label="Columns" value={isImage ? "—" : String(d.columns.length)} />
+        <Fact label="Columns" value={d.columns.length ? String(d.columns.length) : "—"} />
         <Fact label="Size" value={formatBytes(d.size_bytes)} />
         <Fact label="Uploaded" value={formatDate(d.created_at)} />
       </dl>
@@ -54,7 +55,15 @@ export function DatasetPage() {
         <p className="muted">This file hasn't finished uploading. If the upload was interrupted, upload it again.</p>
       )}
 
-      {d.status === "ready" && (isImage ? <ImageView id={d.id} /> : <TableView detail={d} />)}
+      {d.status === "needs_review" && <ExtractionReview id={d.id} />}
+      {d.status === "ready" && isImage && (
+        <>
+          <ImageView id={d.id} />
+          <ExtractionSummary id={d.id} />
+        </>
+      )}
+      {/* an image's table, once a person approved it, is data like any CSV */}
+      {d.status === "ready" && (!isImage || d.columns.length > 0) && <TableView detail={d} />}
     </>
   );
 }
