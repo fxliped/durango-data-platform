@@ -270,3 +270,11 @@ def test_enqueue_image_extraction(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tasks.extract_image_task, "apply_async", broker_down)
     with pytest.raises(tasks.QueueUnavailable):
         tasks.enqueue_image_extraction(7)
+
+
+def test_slow_jobs_are_not_delivered_twice() -> None:
+    conf = app.app.conf
+    visibility_timeout = conf.broker_transport_options["visibility_timeout"]
+    longest_job = conf.task_time_limit
+    longest_wait = tasks.BACKOFF_MAX_SECONDS
+    assert visibility_timeout > longest_job + longest_wait
